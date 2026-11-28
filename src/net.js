@@ -322,6 +322,13 @@ export class HostLink {
   refuseFile(name, reason) { this.send({ t: 'dlc', name, refused: String(reason ?? 'refused').slice(0, 120) }); }
   /** A print for the guest's console (Com_BeginRedirect's RD_PACKET: what the host's console said to an rcon line, "Bad rcon_password." for a wrong one). */
   sendPrint(text) { this.send({ t: 'print', text: String(text ?? '').slice(0, 4000) }); }
+  /**
+   * The game's clients as the server gave every client their CS_PLAYERSKINS configstrings, with the guest's own
+   * number (its playernum + 1): `clients` [{ n, name, skin, ent }], `ent` each client's entity id as the frames carry it.
+   */
+  sendClients(you, clients) {
+    this.send({ t: 'cl', you, clients: clients.map((c) => ({ n: c.n, name: String(c.name ?? '').slice(0, 15), skin: String(c.skin ?? '').slice(0, 64), ent: c.ent ?? null })) });
+  }
   /** SV_Kick_f: the guest is told it was kicked (its page says so), then the channel closes. */
   sendKick(reason = 'kicked') { this.send({ t: 'kick', reason: String(reason ?? '').slice(0, 80) }); }
   /** A ping (the host's clock in it): the guest answers with a pong carrying it back, and `ping` is the round trip (the score board's). */
@@ -361,6 +368,9 @@ export class GuestLink {
     this.now = now;
     this.heardAt = now();   // when the host was last heard (CL_CheckTimeout: silent past cl_timeout, the guest leaves)
     this.map = null;        // the last map message
+    this.client = null;     // this guest's client number, as the host gave it (playernum + 1)
+    this.clients = [];      // the game's clients: [{ n, name, skin, ent }] (the host's CS_PLAYERSKINS)
+    this.onClients = null;  // told when they change
     this.row = null;        // the guest's player row of the last frame
     this.frame = null;      // ... and its frame, unpacked
     this.dt = 0.05;
@@ -415,6 +425,15 @@ export class GuestLink {
         // (the frame's monsters on the player model's row without a mesh, as the host's session knows them: the stand-in's runs)
         this.standInMonsters = new Set(Array.isArray(m.sm) ? m.sm.filter(Number.isInteger) : []);
         this.fresh = true; this.frames++;
+        break;
+      }
+      case 'cl': {
+        if (!Array.isArray(m.clients)) break;
+        const you = Math.floor(Number(m.you));
+        this.client = you >= 1 && you <= 4 ? you : null;
+        this.clients = m.clients.filter((c) => c && Number.isInteger(c.n) && c.n >= 1 && c.n <= 4).slice(0, 4)
+          .map((c) => ({ n: c.n, name: typeof c.name === 'string' ? c.name.slice(0, 15) : '', skin: skinOf(c.skin), ent: Number.isInteger(c.ent) ? c.ent : null }));
+        this.onClients?.(this.clients);
         break;
       }
       case 'pic': this.onPic?.(m.file); break;

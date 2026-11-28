@@ -1052,7 +1052,11 @@ recording's `CS_PLAYERSKINS` after the name, the model waiting on a pak that has
 deathmatch's recording on the host names every client, as `SV_ServerRecord_f` wrote every configstring: `CS_MAXCLIENTS` the game's clients and
 `CS_PLAYERSKINS + n` each one's name and skin from the session's userinfos (`DemoRecorder`'s `clients`; an empty name the game's "player N"; a client's
 entity's skin is its number less one, which Quake 2's client looks up there), and a client joining or changing its userinfo while it records gets its
-configstring then (`DemoRecorder.clientinfo`, which raises maxclients to it); a joined page's recording knows only its own. The name is the obituaries'
+configstring then (`DemoRecorder.clientinfo`, which raises maxclients to it). The host sends every guest the clients too (a `cl` message: each
+client's number, name, skin and entity id, with the guest's own number, as the server gave every client the `CS_PLAYERSKINS` configstrings; at each map,
+at a join and at every userinfo change, `clientsChanged`), so a joined page's recording names them as well and is its own client's: playernum its number
+less one. In a recording of several clients each client's entity is numbered as its client (Quake 2's edicts 1 to maxclients: the view's playernum + 1,
+another client's by its entity id), the rest from five on. The name is the obituaries'
 (`client_obituary`) and the score board's (`Q2_TIC`'s `netname`, "player N" without one); the hand turns the
 muzzle (`muzzle`, `P_ProjectSource`: the right distance negated for a left-hander, zero for a centre-hander)
 and the gun drawn (`drawAlias`'s `mirror` for hand 1, as ref_soft negated `aliasxscale` for `RF_WEAPONMODEL`;

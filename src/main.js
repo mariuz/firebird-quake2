@@ -328,11 +328,25 @@ function applyUserinfo() {
   // (only a joined page watches: the host's and a local game's clients play)
   const info = { name: settings.name, hand: settings.hand, spectator: netGuest() && $('net-spectate').checked ? 1 : 0, fov: settings.fov, gender: settings.gender, msg: settings.msg, rate: settings.rate, skin: settings.skin, password: settings.password };
   if (netGuest()) { if (net.guest?.open) net.guest.sendInfo(info); return; }
-  session?.setUserinfo(1, info).then((i) => noteClientinfo(1, i)).catch((err) => console.warn('userinfo:', err.message));
+  session?.setUserinfo(1, info).then(clientsChanged).catch((err) => console.warn('userinfo:', err.message));
 }
-/** A client's userinfo changed, or a client joined, while the game is being recorded: its configstring in the recording too. */
-function noteClientinfo(client, info) {
-  if (recorder && !netGuest() && info) recorder.rec.clientinfo(client, info.name, info.skin);
+/** The game's clients: [{ n, name, skin, ent }] by client number, from the session's userinfos and the player rows' entities. */
+async function gameClients() {
+  const ents = new Map((await db.query('SELECT id, ent_id FROM player', [], { rowMode: 'array' })).rows.map(([id, ent]) => [Number(id), ent == null ? null : Number(ent)]));
+  return Array.from({ length: session.nclients }, (_, i) => {
+    const info = session.userinfo[i + 1] ?? (i ? {} : { name: settings.name, skin: settings.skin });
+    return { n: i + 1, name: info.name ?? '', skin: info.skin ?? 'male/grunt', ent: ents.get(i + 1) ?? null };
+  });
+}
+/**
+ * A client's userinfo changed, a client joined or a map began: the clients' configstrings to the recording on the host, and to
+ * every guest with its own number (as the server sent each client the CS_PLAYERSKINS configstrings), for its recordings.
+ */
+async function clientsChanged() {
+  if (!map || demo || netGuest() || (!recorder && !netHost())) return;
+  const list = await gameClients();
+  if (recorder) for (const c of list) recorder.rec.clientinfo(c.n, c.name, c.skin, c.ent);
+  if (netHost()) for (const g of net.guests) if (g.host.open) g.host.sendClients(g.client, list);
 }
 /** The console's `spectator`: a joined page watches or plays; none joined, it says so. Returns what it is now, or null. */
 function setSpectator(on) {
@@ -961,6 +975,7 @@ async function mapLoaded(setup) {
   setup.levelname = await session.levelName();   // (the level's message: a guest's recording writes it as CS_NAME)
   // the guest's page sets itself up from the same (SV_SpawnServer's configstrings, sent at the connect)
   if (netHost()) for (const g of net.guests) g.host.sendMap(mapMessage(setup));
+  await clientsChanged();
 }
 /** The map message a guest sets itself up from (SV_SpawnServer's configstrings): at every map, and at a connect to a game running. */
 function mapMessage(setup = mapSetup) {
@@ -1304,10 +1319,11 @@ async function startRecording(name, { server = false } = {}) {
   const playerEnt = guest ? 0 : (await db.query('SELECT ent_id FROM player WHERE id = 1')).rows[0]?.ENT_ID ?? 0;
   const brushNames = guest ? new Map() : new Map((await db.query("SELECT e.id, m.name FROM ents e JOIN models m ON m.id = e.model_id WHERE m.kind = 'B' AND m.name STARTING WITH '*'", [], { rowMode: 'array' })).rows);
   const setup = guest ? net.guest.map : mapSetup ?? {};
-  // (the game's clients, each with its name and skin, as SV_ServerRecord_f wrote every configstring; a joined page
-  // knows only its own: the other clients' userinfo is the host's)
-  const clients = guest ? null : Array.from({ length: session.nclients }, (_, i) => session.userinfo[i + 1] ?? (i ? {} : { name: settings.name, skin: settings.skin }));
-  const rec = new DemoRecorder({ clients, map: map.name, res, bsp: map.bsp, mapBytes: pak.get(`maps/${map.name}.bsp`), setup, playerEnt, brushNames,
+  // (the game's clients, each with its name, skin and entity, as SV_ServerRecord_f wrote every configstring; a joined
+  // page's from the host, with its own number, playernum + 1)
+  const gl = guest ? net.guest.clients : await gameClients();
+  const clients = gl.length ? Array.from({ length: Math.max(...gl.map((c) => c.n)) }, (_, i) => gl.find((c) => c.n === i + 1) ?? {}) : null;
+  const rec = new DemoRecorder({ clients, client: guest ? net.guest.client ?? 1 : 1, map: map.name, res, bsp: map.bsp, mapBytes: pak.get(`maps/${map.name}.bsp`), setup, playerEnt, brushNames,
     levelname: guest ? setup.levelname ?? '' : await session.levelName(), fov: viewFov(), netname: settings.name || 'player', skin: settings.skin });
   recorder = { name, rec, server, pe: playerEnt };
   setStatus(`${server ? 'Server recording' : 'Recording'} to ${name}.dm2`);
@@ -2017,7 +2033,7 @@ async function hostAccept(peer, text) {
       return;
     }
     g.joined = true;
-    session.setUserinfo(g.client, info).then((i) => noteClientinfo(g.client, i)).catch((err) => console.warn('userinfo:', err.message));
+    session.setUserinfo(g.client, info).then(clientsChanged).catch((err) => console.warn('userinfo:', err.message));
   };
   g.host.onSay = (text) => { if (net?.guests.includes(g) && map && !demo) session.say(g.client, text).catch((err) => console.warn('say:', err.message)); };
   // the guest's game commands run here for its client (the answer goes to its message line, as player_command prints it)
@@ -2055,6 +2071,7 @@ async function hostAccept(peer, text) {
   else {
     await session.addClient(g.client);
     if (g.host.open) g.host.sendMap(mapMessage());
+    await clientsChanged();
   }
 }
 const guestsState = () => `${net.guests.length} guest${net.guests.length === 1 ? '' : 's'} connected`;
@@ -2153,6 +2170,8 @@ async function netGo() {
       net.guest.nodelta = !!settings.clNodelta;   // (cl_nodelta: every frame asked for whole)
       net.guest.onNet = (kind, size) => { const n = Number(settings.clShownet) || 0; if (n) notify.add(n >= 2 ? `${String(size).padStart(5)}:${kind}` : String(size), gameClock(), { show: false }); };
       applyUserinfo();   // (the userinfo goes with the connect, as the client's did)
+      // (the host's clients: a recording on this page names them, and numbers its own entity as its client)
+      net.guest.onClients = (list) => { if (recorder) for (const c of list) recorder.rec.clientinfo(c.n, c.name, c.skin, c.ent); };
       net.guest.onMap = (m) => guestMap(m).catch((err) => { console.error(err); setStatus(err.message, true); });
       net.guest.onPic = (file) => { if (pak.has(file)) { running = false; const p = loadPcx(pak.get(file)); renderer.drawPicFull(p); renderer.present(null, p.palette); } };
       net.guest.onCin = (file) => { if (pak.has(file) && !cinematic) playCinematic(file).catch((err) => console.error(err)); };

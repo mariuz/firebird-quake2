@@ -10,7 +10,8 @@
 // a block a server frame (a tenth of a second: every other tic; the tic between folds its sounds and effects
 // into the next) with the frame's sounds, temporary entities and prints, the player state as a delta from the
 // last frame's and the entities as deltas from the last frame's or their baselines. Entity numbers are the
-// game's ids made compact (the player is 1, as the first client's edict); a model, sound or image past the
+// game's ids made compact (the player is 1, as the first client's edict; in a game of several clients each client's
+// entity is its client number, the recording one's playernum + 1, and the rest start past them); a model, sound or image past the
 // protocol's 255 is dropped. A block stays under MAX_MSGLEN (1400 bytes): the entities that do not fit a
 // frame wait for the next. Nothing here touches the DOM or the database: the page feeds the Q2_TIC row and
 // decodeFrame's rows of each tic.
@@ -22,6 +23,7 @@ import { WEAPONS, ITEMS, AMMO_ICONS, ARMOR_ICONS, TIMER_ICONS } from './gamedata
 import { viewFrameLerp } from './hud.js';
 
 export const PROTOCOL = 34;      // the released Quake 2's (3.20); the 3.14 demo's own are 31
+export const MAX_CLIENTS = 4;    // a coop game's or a deathmatch's most clients here (the session's two to four)
 export const MAX_MSGLEN = 1400;  // a block's most (qcommon.h): the client reads a demo block into a buffer that size
 
 // the entity delta bits (U_*) and the player state's (PS_*), as src/demo.js reads them
@@ -229,7 +231,10 @@ export function writePlayerstate(w, old, ps) {
  * A game's recorder. `res` is loadResources' (models by id with their names); `bsp` the map's (the inline
  * models, the areas), `mapBytes` the .bsp file (its checksum is CS_MAPCHECKSUM, which the client checks against
  * the map it loads); `setup` what startMap returned (the sky, the CD track); `playerEnt` the recording client's
- * entity id; `brushNames` the brush models' entity ids to their names (`*n`); `levelname` the map's message.
+ * entity id; `brushNames` the brush models' entity ids to their names (`*n`); `levelname` the map's message;
+ * `clients` the game's clients ({ name, skin, ent }, the first client's first) and `client` the recording one's
+ * number (a guest's: playernum its number less one). A game of several clients numbers each client's entity as
+ * its client (Quake 2's edicts 1 to maxclients), the rest after MAX_CLIENTS.
  * Then `frame(row, f, extra)` for each tic's Q2_TIC row and decoded frame, and `finish()` for the file.
  */
 export class DemoRecorder {
@@ -240,6 +245,8 @@ export class DemoRecorder {
     this.protocol = protocol;
     this.fov = fov;
     this.playerEnt = playerEnt;
+    this.client = Math.max(1, Math.min(MAX_CLIENTS, Math.floor(client) || 1));
+    this.clientEnts = new Map();        // a client's entity id → its client number (its demo entity number)
     this.brushNames = brushNames;
     this.blockMax = blockMax;
     this.out = new Writer(1 << 16);
@@ -249,7 +256,8 @@ export class DemoRecorder {
     this.soundIndex = new Map();        // sound name → CS_SOUNDS offset
     this.imageIndex = new Map();        // image name → CS_IMAGES offset
     this.numbers = new Map();           // the game's entity id → the demo's entity number
-    this.nextNumber = 2;
+    this.nextNumber = (clients?.length ?? 1) > 1 || this.client > 1 ? MAX_CLIENTS + 1 : 2;   // (the clients' numbers kept for them)
+    this.firstNumber = this.nextNumber;
     this.freeNumbers = [];              // numbers of entities gone, reused past 1023
     this.baselined = new Set();         // numbers with a baseline written
     this.baselines = new Map();         // number → the baseline's state (a delta's `from` for an entity just come)
@@ -262,7 +270,7 @@ export class DemoRecorder {
     this.finished = false;
     // CL_Record_f: the server data, the configstrings, "precache"
     const h = new Writer(4096);
-    h.byte(SVC.serverdata).long(protocol).long(1).byte(1).string('').short(0).string(levelname);
+    h.byte(SVC.serverdata).long(protocol).long(1).byte(1).string('').short(this.client - 1).string(levelname);
     this.flush(h);
     this.config(CS.NAME, levelname);
     this.config(CS.CDTRACK, String(setup.cdTrack ?? 0));
@@ -271,7 +279,7 @@ export class DemoRecorder {
     this.config(CS.SKYROTATE, String(setup.skyRotate ?? 0));
     this.config(CS.STATUSBAR, STATUSBAR);
     // (SV_ServerRecord_f wrote every configstring: maxclients the game's clients, a coop game's or a deathmatch's)
-    this.config(CS.MAXCLIENTS, String(Math.max(1, clients?.length ?? 1, client)));
+    this.config(CS.MAXCLIENTS, String(Math.max(1, clients?.length ?? 1, this.client)));
     if (mapBytes) this.config(CS.MAPCHECKSUM, String(blockChecksum(mapBytes)));
     // the models: the map first, then its inline models in order (SV_SpawnServer: *1 at 2), the rest as they come
     this.modelIndex.set(`maps/${map}.bsp`, 1); this.config(CS.MODELS + 1, `maps/${map}.bsp`);
@@ -281,18 +289,23 @@ export class DemoRecorder {
     for (let i = 1; i < ITEMS.length; i++) if (ITEMS[i]) this.config(CS.ITEMS + i, ITEMS[i][0]);
     // (the skin userinfo, as CL_ParseClientinfo reads it: model/skin after the name; a client's entity's skinnum is its
     // number less one, which the client looks up here: CS_PLAYERSKINS + n for each client the game has)
-    if (clients) clients.forEach((c, i) => this.clientinfo(i + 1, c?.name, c?.skin));
-    else this.clientinfo(client, netname, skin);
+    if (clients) clients.forEach((c, i) => this.clientinfo(i + 1, c?.name, c?.skin, c?.ent));
+    else this.clientinfo(this.client, netname, skin);
     this.pending.byte(SVC.stufftext).string('precache\n');
     this.flush(this.pending); this.pending = new Writer(2048);
   }
 
   /**
    * ClientUserinfoChanged's configstring: client `n` (1-based) as `name\model/skin` at CS_PLAYERSKINS + n - 1 (an empty
-   * name as the game's "player N"); a client come later (a guest joining) raises maxclients to it.
+   * name as the game's "player N"); a client come later (a guest joining) raises maxclients to it. `ent` its entity's
+   * id, which the recording numbers as the client from then on.
    */
-  clientinfo(n, name, skin) {
-    if (!(n >= 1 && n <= 256)) return;
+  clientinfo(n, name, skin, ent = null) {
+    if (!(n >= 1 && n <= MAX_CLIENTS)) return;
+    if (ent != null && ent !== this.playerEnt && this.nextNumber > MAX_CLIENTS) {
+      for (const [id, c] of this.clientEnts) if (c === n && id !== ent) this.clientEnts.delete(id);
+      this.clientEnts.set(ent, n);
+    }
     this.config(CS.PLAYERSKINS + n - 1, `${name || (n === 1 ? 'player' : `player ${n}`)}\\${skin || 'male/grunt'}`);
     if (n > Number(this.configstrings.get(CS.MAXCLIENTS) ?? 1)) this.config(CS.MAXCLIENTS, String(n));
   }
@@ -330,9 +343,11 @@ export class DemoRecorder {
   model(name) { return this.index(this.modelIndex, CS.MODELS, name); }
   sound(name) { return this.index(this.soundIndex, CS.SOUNDS, name); }
   image(name) { return this.index(this.imageIndex, CS.IMAGES, name); }
-  /** The demo's entity number of a game entity (the player's 1; the rest compact, reused only past the limit). */
+  /** The demo's entity number of a game entity (the recording client's its client number, as another client's; the rest compact, reused only past the limit). */
   number(id) {
-    if (id === this.playerEnt) return 1;
+    if (id === this.playerEnt) return this.client;
+    const c = this.clientEnts.get(id);
+    if (c) return c;
     let n = this.numbers.get(id);
     if (n !== undefined) return n;
     if (this.nextNumber < 1024) n = this.nextNumber++;
@@ -363,8 +378,8 @@ export class DemoRecorder {
     // the entities this frame: the player, the models and sprites, the brush models, the loops' carriers
     const ents = new Map();
     const player = nullState();
-    player.number = 1; player.origin = [row.PX, row.PY, row.PZ]; player.angles = [0, row.YAW, 0];
-    ents.set(1, { id: this.playerEnt, s: player });
+    player.number = this.client; player.origin = [row.PX, row.PY, row.PZ]; player.angles = [0, row.YAW, 0];
+    ents.set(this.client, { id: this.playerEnt, s: player });
     for (const e of f.ents) {
       // (a model the pak lacks, a row without a mesh, by its name too: a coop game's other client is the player model's, as Quake recorded it)
       const mi = this.model(modelName(this.res, e[1]));
@@ -436,8 +451,8 @@ export class DemoRecorder {
       e.s.oldOrigin = old ? old.origin.slice() : e.s.origin.slice();
       const mark = fw.n;
       // (the player is always written, as the server forced a client's own entity; one unchanged is carried over)
-      writeDeltaEntity(fw, from, e.s, { newEntity: isNew, force: n === 1 });
-      if (fw.n > budget && n !== 1) {
+      writeDeltaEntity(fw, from, e.s, { newEntity: isNew, force: n === this.client });
+      if (fw.n > budget && n !== this.client) {
         // no room in this block: an entity already there stays as it was (the client carries it over), a new
         // one waits for the next frame
         fw.n = mark; this.dropped++;
@@ -447,7 +462,7 @@ export class DemoRecorder {
       next.set(n, e.s);
     }
     fw.short(0);
-    for (const n of this.state.keys()) if (!next.has(n) && n !== 1 && this.nextNumber >= 1024) this.freeNumbers.push(n);
+    for (const n of this.state.keys()) if (!next.has(n) && n >= this.firstNumber && this.nextNumber >= 1024) this.freeNumbers.push(n);
     this.state = next;
     this.ps = ps;
     this.serverframe = sf;

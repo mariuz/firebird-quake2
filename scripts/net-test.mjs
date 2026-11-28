@@ -185,6 +185,17 @@ check(((await q('SELECT e.flags FROM player p JOIN ents e ON e.id = p.ent_id WHE
     'a guest\'s rcon reaches the host with its password and line (trimmed, cut to 32 and 256), an empty line not at all, and the host\'s print reaches the guest');
   host.onRcon = null; guest.onPrint = null;
 }
+// the clients (the server's CS_PLAYERSKINS to every client): the guest's own number and each client's name, skin and entity,
+// a bad skin to the default and a client past four left out, for the guest's recordings
+{
+  const told = [];
+  guest.onClients = (list) => told.push(list);
+  host.sendClients(2, [{ n: 1, name: 'host', skin: 'female/athena', ent: 7 }, { n: 2, name: 'g'.repeat(40), skin: '../bad', ent: 9 }, { n: 5, name: 'x', skin: 'male/grunt', ent: 3 }]);
+  check(told.length === 1 && guest.client === 2 && guest.clients.length === 2 && guest.clients[0].name === 'host' && guest.clients[0].skin === 'female/athena' && guest.clients[0].ent === 7
+    && guest.clients[1].name.length === 15 && guest.clients[1].skin === 'male/grunt' && guest.clients[1].ent === 9,
+    'the host\'s clients reach the guest with its own number: names cut to 15, a bad skin the default, a client past four left out');
+  guest.onClients = null;
+}
 // the ping: the host's clock goes to the guest and comes back at once, the round trip read against the host's clock
 {
   let clock = 1000;
