@@ -1935,12 +1935,29 @@ This ends the forty-eighth list.
 
 The forty-ninth list: a guest's recording for Quake 2 itself. In the order they are to be taken.
 
-- **A guest's recording names its clients**: a joined page's recording writes its own name and skin at
-  `CS_PLAYERSKINS` (the first client's) and playernum 0, so played in Quake 2 the host's entity (skinnum 0) wears the
-  guest's name and the other clients none. The host would send the guest its client number and the clients' names and
-  skins over the link (as the server sent every client the `CS_PLAYERSKINS` configstrings), and the guest's recorder
-  would write playernum as its client less one and every client's configstring; `test:net` and `test:record` would
-  read them back from a guest's recording.
+- **A guest's recording names its clients**: done. A joined page's recording wrote its own name and skin at
+  `CS_PLAYERSKINS` (the first client's) and playernum 0, so played in Quake 2 the host's entity (skinnum 0) wore the
+  guest's name and the other clients none. The host now sends every guest a `cl` message (its own number and each
+  client's number, name, skin and entity id, as the server sent every client the `CS_PLAYERSKINS` configstrings) at
+  each map, at a join and at every userinfo change, and the guest's recorder writes playernum as its client less one
+  and every client's configstring. Setting playernum asked for the entity numbers to follow: Quake 2's client takes
+  entity playernum + 1 as its own view (it does not draw it), so a recording of several clients now numbers each
+  client's entity as its client, the view's and the others' by the entity ids the message carries (a coop body on the
+  player model, which carries a client's skin, is no client), and the rest from five on, as Quake 2's edicts 1 to
+  maxclients were the clients'. `test:net` sends the clients and reads them on the guest, a bad skin to the default and
+  a fifth client left out; `test:record` records as client 2 with the host's entity and a body in view and reads back
+  playernum 1, the host's entity as 1 on the player model, the view as 2, the rest past four, both clients named, and
+  plays it back with the view on entity 2 and both models drawn.
+
+This ends the forty-ninth list.
+
+The fiftieth list: the recordings checked against Quake 2's reader. In the order they are to be taken.
+
+- **A recording read as Quake 2's client reads it**: the recordings are checked by `src/demo.js`, the port's own reader,
+  which was written with the recorder and could share its mistakes. A check that follows `CL_ParseServerMessage` to
+  the letter (the serverdata's playernum, the configstrings' bounds, `CL_ParseFrame`'s delta from the frame it names,
+  `CL_ParsePacketEntities`' order and removes, `CL_ParseClientinfo`'s name and model/skin) would read a coop
+  recording, a guest's and a single player's and say where they part from it; `test:record` would run it on each.
 
 ## Playing the demo
 

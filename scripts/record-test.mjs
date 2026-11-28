@@ -322,6 +322,34 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     `a coop recording has every client in its configstrings: maxclients ${d4.configstrings[CS.MAXCLIENTS]}, ${[0, 1, 2].map(cs).join(', ')}`);
 }
 
+// a guest's recording (client 2, the host's clients sent it): playernum its number less one, its own entity 2, the host's
+// entity 1 by its id, every other entity past the clients' numbers, and every client's configstring; played back, the
+// view is entity 2 and the host's entity is drawn
+{
+  const pm = res.placeholders?.get(PLAYER_MODEL);
+  const hostEnt = Number((await q("SELECT MAX(id) FROM ents"))[0][0]) + 2000;
+  const rec5 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt: 0, brushNames, levelname, client: 2,
+    clients: [{ name: 'host', skin: 'female/athena', ent: hostEnt }, { name: 'guest', skin: 'male/grunt', ent: hostEnt + 1 }] });
+  const rows5 = [];
+  for (let i = 0; i < 6; i++) {
+    const row = await session.tic(cmd());
+    const f = await session.frame();
+    f.ents.push([hostEnt, pm, 40, 0, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    f.ents.push([hostEnt + 5, pm, 0, 0, row.PX - 64, row.PY, row.PZ, 0, 0, 0, 0, 0, 'M', 0]);   // (a body on the player model: no client's)
+    if (rec5.frame(row, f)) rows5.push(row);
+  }
+  const d5 = parseDemo(rec5.finish());
+  const mi = d5.models.indexOf(PLAYER_MODEL);
+  const last = d5.frames.at(-1), row5 = rows5.at(-1);
+  const others = [...new Set(d5.frames.flatMap((fr) => [...fr.ents.keys()]))].filter((n) => n !== 1 && n !== 2);
+  check(d5.playernum === 1 && d5.configstrings[CS.MAXCLIENTS] === '2' && d5.configstrings[CS.PLAYERSKINS] === 'host\\female/athena' && d5.configstrings[CS.PLAYERSKINS + 1] === 'guest\\male/grunt'
+    && last.ents.get(1)?.modelindex === mi && near(last.ents.get(2)?.origin[0], row5.PX, COORD) && others.length > 0 && others.every((n) => n > 4),
+    `a guest's recording is client 2's: playernum ${d5.playernum}, the host's entity 1 on the player model, its own 2, the rest from ${Math.min(...others)}, both clients named`);
+  const p5 = new DemoPlayer(d5, { modelId: (nm) => demoModelId(res, nm) });
+  const st5 = p5.at(last.time);
+  check(st5.ents.filter((e) => e[1] === pm).length === 2 && near(st5.view.x, row5.PX, COORD), 'played back, the view is the guest\'s entity, the host\'s and the body drawn');
+}
+
 await db.close();
 console.log(failures ? `${failures} FAILED` : 'all good');
 process.exit(failures ? 1 : 0);
