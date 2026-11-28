@@ -305,6 +305,23 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     `a client on the player model's row without a mesh is recorded by its model's name (CS_MODELS ${mi}) and played back on that row, its run frame and skin kept (${JSON.stringify(back?.slice(1, 4))})`);
 }
 
+// a coop game's recording names every client (SV_ServerRecord_f wrote every configstring): maxclients the game's clients,
+// CS_PLAYERSKINS + n each one's name and skin (an empty name the game's "player N"), and a client joining while it records
+// (a guest connecting to the host) comes in with its configstring and raises maxclients
+{
+  const rec4 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname,
+    clients: [{ name: 'host', skin: 'female/athena' }, { name: '', skin: '' }] });
+  for (let i = 0; i < 6; i++) {
+    if (i === 3) rec4.clientinfo(3, 'joiner', 'male/cipher');
+    const row = await session.tic(cmd());
+    rec4.frame(row, await session.frame());
+  }
+  const d4 = parseDemo(rec4.finish());
+  const cs = (n) => d4.configstrings[CS.PLAYERSKINS + n];
+  check(d4.configstrings[CS.MAXCLIENTS] === '3' && cs(0) === 'host\\female/athena' && cs(1) === 'player 2\\male/grunt' && cs(2) === 'joiner\\male/cipher' && !cs(3) && rec4.oversize === 0,
+    `a coop recording has every client in its configstrings: maxclients ${d4.configstrings[CS.MAXCLIENTS]}, ${[0, 1, 2].map(cs).join(', ')}`);
+}
+
 await db.close();
 console.log(failures ? `${failures} FAILED` : 'all good');
 process.exit(failures ? 1 : 0);

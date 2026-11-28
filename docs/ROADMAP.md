@@ -1921,11 +1921,26 @@ This ends the forty-seventh list.
 
 The forty-eighth list: a coop recording for Quake 2 itself. In the order they are to be taken.
 
-- **Every client in the recording's configstrings**: a recording says one client (`CS_MAXCLIENTS` 1) and gives
+- **Every client in the recording's configstrings**: done. A recording said one client (`CS_MAXCLIENTS` 1) and gave
   `CS_PLAYERSKINS` only the recording player's name and skin, so a coop or deathmatch game recorded, played in Quake 2
-  itself, has clients it has no skin for. The recorder would write the game's client count and each client's name
-  and skin (`CS_PLAYERSKINS + n`, from the session's userinfos), as `SV_ServerRecord_f` wrote every configstring;
-  `test:record` would read them back from a coop recording.
+  itself, had clients it had no skin for (a client's entity's skinnum is its number less one, which the client looks up
+  at `CS_PLAYERSKINS + n`). The host's recorder now writes the game's client count and each client's name and skin from
+  the session's userinfos (`DemoRecorder`'s `clients`, an empty name as the game's "player N"), as `SV_ServerRecord_f`
+  wrote every configstring, and a client that joins or changes its name or skin while the game records gets its
+  configstring in the next block (`DemoRecorder.clientinfo`, raising maxclients to it). `test:record` records with two
+  clients' userinfos (one without a name), has a third join halfway, and reads back maxclients 3 and the three names and skins. A joined
+  page still writes only its own name, at the first client's slot: the next list's.
+
+This ends the forty-eighth list.
+
+The forty-ninth list: a guest's recording for Quake 2 itself. In the order they are to be taken.
+
+- **A guest's recording names its clients**: a joined page's recording writes its own name and skin at
+  `CS_PLAYERSKINS` (the first client's) and playernum 0, so played in Quake 2 the host's entity (skinnum 0) wears the
+  guest's name and the other clients none. The host would send the guest its client number and the clients' names and
+  skins over the link (as the server sent every client the `CS_PLAYERSKINS` configstrings), and the guest's recorder
+  would write playernum as its client less one and every client's configstring; `test:net` and `test:record` would
+  read them back from a guest's recording.
 
 ## Playing the demo
 

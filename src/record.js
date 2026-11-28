@@ -233,7 +233,7 @@ export function writePlayerstate(w, old, ps) {
  * Then `frame(row, f, extra)` for each tic's Q2_TIC row and decoded frame, and `finish()` for the file.
  */
 export class DemoRecorder {
-  constructor({ map, res, bsp, mapBytes = null, setup = {}, playerEnt = 0, brushNames = new Map(), levelname = '', protocol = PROTOCOL, fov = 90, netname = 'player', skin = 'male/grunt', blockMax = MAX_MSGLEN } = {}) {
+  constructor({ map, res, bsp, mapBytes = null, setup = {}, playerEnt = 0, brushNames = new Map(), levelname = '', protocol = PROTOCOL, fov = 90, netname = 'player', skin = 'male/grunt', clients = null, client = 1, blockMax = MAX_MSGLEN } = {}) {
     this.map = map;
     this.res = res;
     this.bsp = bsp;
@@ -270,7 +270,8 @@ export class DemoRecorder {
     this.config(CS.SKYAXIS, (setup.skyAxis ?? [0, 0, 0]).map((v) => String(+v.toFixed(3))).join(' '));
     this.config(CS.SKYROTATE, String(setup.skyRotate ?? 0));
     this.config(CS.STATUSBAR, STATUSBAR);
-    this.config(CS.MAXCLIENTS, '1');
+    // (SV_ServerRecord_f wrote every configstring: maxclients the game's clients, a coop game's or a deathmatch's)
+    this.config(CS.MAXCLIENTS, String(Math.max(1, clients?.length ?? 1, client)));
     if (mapBytes) this.config(CS.MAPCHECKSUM, String(blockChecksum(mapBytes)));
     // the models: the map first, then its inline models in order (SV_SpawnServer: *1 at 2), the rest as they come
     this.modelIndex.set(`maps/${map}.bsp`, 1); this.config(CS.MODELS + 1, `maps/${map}.bsp`);
@@ -278,9 +279,22 @@ export class DemoRecorder {
     for (let i = 1; i <= inline && i + 1 <= 255; i++) { this.modelIndex.set(`*${i}`, i + 1); this.config(CS.MODELS + i + 1, `*${i}`); }
     // the items' names (STAT_PICKUP_STRING points at one) and the client's skin
     for (let i = 1; i < ITEMS.length; i++) if (ITEMS[i]) this.config(CS.ITEMS + i, ITEMS[i][0]);
-    this.config(CS.PLAYERSKINS, `${netname}\\${skin}`);   // (the skin userinfo, as CL_ParseClientinfo reads it: model/skin after the name)
+    // (the skin userinfo, as CL_ParseClientinfo reads it: model/skin after the name; a client's entity's skinnum is its
+    // number less one, which the client looks up here: CS_PLAYERSKINS + n for each client the game has)
+    if (clients) clients.forEach((c, i) => this.clientinfo(i + 1, c?.name, c?.skin));
+    else this.clientinfo(client, netname, skin);
     this.pending.byte(SVC.stufftext).string('precache\n');
     this.flush(this.pending); this.pending = new Writer(2048);
+  }
+
+  /**
+   * ClientUserinfoChanged's configstring: client `n` (1-based) as `name\model/skin` at CS_PLAYERSKINS + n - 1 (an empty
+   * name as the game's "player N"); a client come later (a guest joining) raises maxclients to it.
+   */
+  clientinfo(n, name, skin) {
+    if (!(n >= 1 && n <= 256)) return;
+    this.config(CS.PLAYERSKINS + n - 1, `${name || (n === 1 ? 'player' : `player ${n}`)}\\${skin || 'male/grunt'}`);
+    if (n > Number(this.configstrings.get(CS.MAXCLIENTS) ?? 1)) this.config(CS.MAXCLIENTS, String(n));
   }
 
   /** A block: its length and its bytes. */
