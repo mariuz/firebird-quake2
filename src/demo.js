@@ -128,7 +128,7 @@ function parsePlayerstate(r, old) {
   const ps = old ? { ...old, origin: old.origin.slice(), velocity: old.velocity.slice(), viewoffset: old.viewoffset.slice(), viewangles: old.viewangles.slice(),
     kickAngles: old.kickAngles.slice(), gunOffset: old.gunOffset.slice(), gunAngles: old.gunAngles.slice(), blend: old.blend.slice(), stats: old.stats.slice() }
     : { pmType: 0, origin: [0, 0, 0], velocity: [0, 0, 0], pmTime: 0, pmFlags: 0, gravity: 0, deltaAngles: [0, 0, 0], viewoffset: [0, 0, 0], viewangles: [0, 0, 0],
-      kickAngles: [0, 0, 0], gunindex: 0, gunframe: 0, gunOffset: [0, 0, 0], gunAngles: [0, 0, 0], blend: [0, 0, 0, 0], fov: 90, rdflags: 0, stats: new Array(32).fill(0) };
+      kickAngles: [0, 0, 0], gunindex: 0, gunframe: 0, gunOffset: [0, 0, 0], gunAngles: [0, 0, 0], blend: [0, 0, 0, 0], fov: 0, rdflags: 0, stats: new Array(32).fill(0) };   // (zeroed, as CL_ParsePlayerstate's memset)
   const flags = r.short();
   if (flags & PS.M_TYPE) ps.pmType = r.byte();
   if (flags & PS.M_ORIGIN) ps.origin = [r.short() * 0.125, r.short() * 0.125, r.short() * 0.125];

@@ -21,6 +21,7 @@ import { Link, Loopback, HostLink, GuestLink } from '../src/net.js';
 import { ITEMS } from '../src/gamedata.js';
 import { ANORMS } from '../src/md2.js';
 import { PLAYER_MODEL, demoModelId } from '../src/standin.js';
+import { clRead, compareDemos } from './cl-read.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failures = 0;
@@ -91,6 +92,39 @@ check(blocks === rec.blocks && off === bytes.length - 4 && biggest <= MAX_MSGLEN
 
 // ── read back ──
 const demo = parseDemo(bytes);
+/**
+ * A recording read as Quake 2's client reads it (scripts/cl-read.mjs, CL_ParseServerMessage path by path): no Com_Error,
+ * no Com_Printf warning, every frame valid, and what it read the same as parseDemo's, frame by frame.
+ */
+function asClient(b, d, what) {
+  const c = clRead(b);
+  const diffs = compareDemos(c, d);
+  const said = [c.error, ...c.warnings, ...diffs].filter(Boolean);
+  check(!said.length && c.frames.length === d.frames.length && c.ended,
+    `${what} reads in Quake 2's client as here: ${c.frames.length} frames, ${c.sounds} sounds, ${c.tents} temp entities${said.length ? `; ${said.slice(0, 4).join('; ')}` : ''}`);
+  return c;
+}
+asClient(bytes, demo, 'the recording');
+{
+  // the reader itself: the pak's own demo (the 3.14 demo's protocol 31, recorded by id's server) reads clean and as
+  // parseDemo reads it; a file cut short stops it; and the frames numbered from 0, as the recorder had them, are
+  // caught (the client reads the delta from frame 0 as none: the second frame loses what it carried over)
+  const pakDemo = pak.get('demos/q2demo1.dm2');
+  const pc = clRead(pakDemo, { protocol: 31 });
+  const pdiffs = compareDemos(pc, parseDemo(pakDemo));
+  check(pakDemo && !pc.error && !pc.warnings.length && !pdiffs.length && pc.frames.length > 600 && pc.frames.every((f) => f.valid),
+    `the pak's own demo reads in the client reader clean and as here: ${pc.frames.length} frames, ${pc.tents} temp entities${pdiffs.length ? `; ${pdiffs[0]}` : ''}`);
+  const cut = clRead(bytes.slice(0, bytes.length - 4));
+  check(/without its end mark/.test(cut.error ?? ''), `a recording cut short stops the client reader (${cut.error})`);
+  class FromZero extends DemoRecorder { serverFrame(row) { return Math.floor(Math.round(row.TIME_ * 20) / 2); } }
+  const fz = new FromZero({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname, fov: 90, netname: 'tester', skin: 'female/athena' });
+  tics.forEach(([row, f, brushes], i) => fz.frame(row, f, i % 3 === 0 ? { brushes } : {}));
+  const fzb = fz.finish();
+  const fzc = clRead(fzb);
+  const fzd = compareDemos(fzc, parseDemo(fzb));
+  check(fzc.frames[0]?.serverframe === 0 && fzd.some((d) => /only the port has/.test(d)),
+    `frames numbered from 0 are caught: ${fzd[0] ?? 'nothing said'}`);
+}
 check(demo.blocks === blocks && demo.frames.length === rec.frames, `parseDemo reads every block to its last byte: ${demo.frames.length} frames`);
 check(demo.protocol === PROTOCOL && demo.attractloop === 1 && demo.playernum === 0 && demo.servercount === 1 && demo.gamedir === '', `svc_serverdata: protocol ${demo.protocol}, an attract loop, player 0`);
 check(demo.levelname === levelname && demo.configstrings[CS.NAME] === levelname, `the level is "${demo.levelname}"`);
@@ -207,7 +241,9 @@ for (let i = 0; i < 60; i++) {
   const alive = (await q("SELECT COUNT(*) FROM ents WHERE classname STARTING WITH 'monster_' AND health > 0"))[0][0];
   if (killedAt < 0 && alive < before) killedAt = rec2.frames;
 }
-const d2 = parseDemo(rec2.finish());
+const b2 = rec2.finish();
+const d2 = parseDemo(b2);
+asClient(b2, d2, 'the second recording');
 check(d2.frames.length === rec2.frames && d2.blocks === rec2.blocks, `a recording with 100-byte blocks reads back whole (${d2.blocks} blocks, ${d2.frames.length} frames)`);
 check(rec2.dropped > 0 && rec2.oversize === 1, `the entities that did not fit a block waited for the next (${rec2.dropped} times); the one block over the limit is the status bar's configstring, longer than that by itself`);
 const seenBack = new Set([...d2.frames.flatMap((f) => [...f.ents.keys()])]);
@@ -237,6 +273,7 @@ check(removed, 'an entity gone from the frame is removed from the recording (U_R
   }
   const gbytes = grec.finish();
   const gdemo = parseDemo(gbytes);
+  asClient(gbytes, gdemo, 'a guest\'s recording from the host\'s frames');
   const gwritten = rows.filter((r, i) => i === 0 || Math.floor(Math.round(r.TIME_ * 20) / 2) > Math.floor(Math.round(rows[i - 1].TIME_ * 20) / 2));
   check(gdemo.frames.length === grec.frames && grec.frames === gwritten.length && grec.frames >= 19 && grec.oversize === 0,
     `a guest's recording from the host's frames reads back whole: ${gdemo.frames.length} frames of 40 tics, every block under the limit`);
@@ -295,7 +332,9 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     f.ents.push([other, pm, 40 + (i % 6), 1, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
     rec3.frame(row, f);
   }
-  const d3 = parseDemo(rec3.finish());
+  const b3 = rec3.finish();
+  const d3 = parseDemo(b3);
+  asClient(b3, d3, 'a recording with a client on the placeholder row');
   const mi = d3.models.indexOf(PLAYER_MODEL);
   const recorded = d3.frames.some((fr) => [...fr.ents.values()].some((s) => s.modelindex === mi && s.skin === 1));
   const p3 = new DemoPlayer(d3, { modelId: (nm) => demoModelId(res, nm) });
@@ -316,7 +355,9 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     const row = await session.tic(cmd());
     rec4.frame(row, await session.frame());
   }
-  const d4 = parseDemo(rec4.finish());
+  const b4 = rec4.finish();
+  const d4 = parseDemo(b4);
+  asClient(b4, d4, 'a coop recording');
   const cs = (n) => d4.configstrings[CS.PLAYERSKINS + n];
   check(d4.configstrings[CS.MAXCLIENTS] === '3' && cs(0) === 'host\\female/athena' && cs(1) === 'player 2\\male/grunt' && cs(2) === 'joiner\\male/cipher' && !cs(3) && rec4.oversize === 0,
     `a coop recording has every client in its configstrings: maxclients ${d4.configstrings[CS.MAXCLIENTS]}, ${[0, 1, 2].map(cs).join(', ')}`);
@@ -338,7 +379,9 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     f.ents.push([hostEnt + 5, pm, 0, 0, row.PX - 64, row.PY, row.PZ, 0, 0, 0, 0, 0, 'M', 0]);   // (a body on the player model: no client's)
     if (rec5.frame(row, f)) rows5.push(row);
   }
-  const d5 = parseDemo(rec5.finish());
+  const b5 = rec5.finish();
+  const d5 = parseDemo(b5);
+  asClient(b5, d5, 'a guest\'s coop recording');
   const mi = d5.models.indexOf(PLAYER_MODEL);
   const last = d5.frames.at(-1), row5 = rows5.at(-1);
   const others = [...new Set(d5.frames.flatMap((fr) => [...fr.ents.keys()]))].filter((n) => n !== 1 && n !== 2);

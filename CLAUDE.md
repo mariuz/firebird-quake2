@@ -42,7 +42,8 @@ npm run test:net                      # a game shared over a link headless: the 
 npm run test:dm                       # a deathmatch headless: the spots, no monsters, items that come back, the frags, respawns, the exit, the limits, the dmflags
 npm run test:demo                     # the pak's demo headless: every block read exactly, the view and entities between frames, the events once, the session's demo frame, a frame painted
 npm run test:lerp                     # the frames between tics: the eye, the entities and the brush models moved by the fraction, snaps, the turn immediate, the poses blended (backlerp)
-npm run test:record                   # a game recorded as a demo and read back: the header, a frame a tenth of a second, the blocks under MAX_MSGLEN, the view, entities, sounds and effects as the rows had them
+npm run test:record                   # a game recorded as a demo and read back: the header, a frame a tenth of a second, the blocks under MAX_MSGLEN, the view, entities, sounds and effects as the rows had them; each recording read as Quake 2's client reads it too
+node scripts/cl-read.mjs x.dm2 --compare   # a demo read as Quake 2's client read it (CL_ParseServerMessage path by path), its warnings, its error, and where src/demo.js reads it otherwise
 npm run test:hud                      # the status bar, the help computer, the inventory and the score board laid out to a view's width: the classic positions at 320 and wider, rows and wrapped text in a narrower view, nothing outside or over another
 npm run test:predict                  # the player's move in JS (a guest's prediction) against the SQL's, tic by tic: the same numbers every tic, the traces, the water, no drift
 npm run test:cinematic                # a .cin made and read back: the Huffman trees as cl_cin.c built them, the decoder and the encoder, a whole file frame by frame, the player's clock
@@ -192,7 +193,10 @@ short stories of what changed and what it measured; keep that.
   `CS_MAPCHECKSUM` as `Com_BlockChecksum` of the .bsp (an MD4), which the client checks against the map it loads:
   a recorded game plays in Quake 2 itself only with the same pak. The page plays its own recordings from the Demo
   select or `demomap`; a block must stay under `MAX_MSGLEN` (1400 bytes), so the entities that do not fit a frame wait.
-  A kind's `n` packs what the message carried (7: count × 16 + colour; 10: count × 256 + colour). The client's own
+  A kind's `n` packs what the message carried (7: count × 16 + colour; 10: count × 256 + colour). `src/demo.js` was
+  written with the recorder and shared two of its mistakes (frames from 0, a delta base with fov 90), which only a reader
+  following the client found: a change to the recorder is checked with `scripts/cl-read.mjs` (`test:record` runs it on
+  every recording), never with `parseDemo` alone. Frames are numbered from 1: the client reads a delta from frame 0 as none. The client's own
   chances and sounds in `CL_ParseTEnt` (a gunshot's ricochet) are the game's here, drawn from `rnd()`.
 - A projectile's `waterlevel` is read as it flies (`toss_move`'s water check covers movetype 9, the missiles), so a
   rocket's explosion knows it is under water; a thing spawned under water and hitting the bottom in its first tic
