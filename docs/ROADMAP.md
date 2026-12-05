@@ -1953,11 +1953,38 @@ This ends the forty-ninth list.
 
 The fiftieth list: the recordings checked against Quake 2's reader. In the order they are to be taken.
 
-- **A recording read as Quake 2's client reads it**: the recordings are checked by `src/demo.js`, the port's own reader,
-  which was written with the recorder and could share its mistakes. A check that follows `CL_ParseServerMessage` to
-  the letter (the serverdata's playernum, the configstrings' bounds, `CL_ParseFrame`'s delta from the frame it names,
-  `CL_ParsePacketEntities`' order and removes, `CL_ParseClientinfo`'s name and model/skin) would read a coop
-  recording, a guest's and a single player's and say where they part from it; `test:record` would run it on each.
+- **A recording read as Quake 2's client reads it**: done, and it found two faults the port's reader shared with the
+  recorder. `scripts/cl-read.mjs` reads a demo as the 3.20 client did, path by path and apart from `src/demo.js`:
+  `CL_ReadDemoMessage`'s blocks (`MAX_MSGLEN`, the end mark), `CL_ParseServerData` (the protocol, playernum),
+  `CL_ParseConfigString` (`MAX_CONFIGSTRINGS`, a string overrunning its `MAX_QPATH` slot but the status bar's),
+  `CL_LoadClientinfo`'s name\model/skin, `CL_ParseStartSoundPacket`, `CL_ParseTEnt`'s reads by type (`MSG_ReadDir`'s
+  range), the muzzle flashes' entity bounds, and `CL_ParseFrame` with its delta from `cl.frames[deltaframe &
+  UPDATE_MASK]` (a delta from frame 0 or less is none; a frame too old is not valid), `CL_ParsePlayerstate` from a
+  zeroed state, `CL_ParsePacketEntities` over the `cl_parse_entities` ring (`U_REMOVE` advancing the old list whatever
+  its number) and `CL_ParseDelta`; Com_Error stops it, Com_Printf is a warning, and `compareDemos` sets what it read
+  beside parseDemo's frame by frame. It reads the pak's own demo (id's server, protocol 31) clean and as the port does,
+  632 frames. On the port's recordings it found: the frames were numbered from 0, so the second frame, a delta from
+  frame 0, was read by Quake 2 as a whole frame (what it carried over gone, its removals warned of, the frames after
+  it wrong in turn); and the player state's delta base had fov 90 where the server's was zeroed, so a view at 90 never
+  sent its fov and Quake 2 drew at 0 (the port's reader started from 90 too). The recorder numbers its frames from 1
+  now (`serverFrame`) and deltas the first player state from a zeroed one, and the port's reader starts from zero as
+  the client did. `test:record` reads all six of its recordings (a single player's, one in small blocks, a guest's from
+  the host's frames, one with a client on the placeholder row, a coop one, a guest's coop one) with no error, no
+  warning, every frame valid and nothing apart; the pak's demo clean; a file cut short stopped; and a recorder numbering
+  from 0 again caught. `node scripts/cl-read.mjs file.dm2 --compare` prints the same for any recording.
+
+This ends the fiftieth list.
+
+The fifty-first list: the other clients as Quake 2 drew them. In the order they are to be taken.
+
+- **A client's entity on modelindex 255**: Quake 2's game gave every client's entity `s.modelindex = 255`, and the
+  client draws an entity on 255 with the model and skin of its `CS_PLAYERSKINS` entry (`skinnum & 0xff` the client);
+  the recordings here write the other clients on `players/male/tris.md2`'s own index, so Quake 2 draws them with the
+  model's skin list, not their configstring's, and the names and skins the last two lists wrote go unused. The
+  recorder would write a client's entity (the ids it knows as clients) on 255, and `DemoPlayer` would draw 255 from
+  the entity's clientinfo (`players/<model>/tris.md2`, onto the placeholder row and its stand-in here);
+  `cl-read.mjs` would resolve 255 as `CL_AddPacketEntities` does, and `test:record` would hold the coop recordings to
+  it.
 
 ## Playing the demo
 

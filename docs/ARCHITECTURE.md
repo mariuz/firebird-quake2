@@ -658,8 +658,9 @@ inline models after it as `SV_SpawnServer` numbered them, the items' names, the 
 effects into the next): the tic's sounds (`svc_sound` at their position, naming the entity), temporary entities
 (`svc_temp_entity`: the port's kinds back to `TE_` types, a direction as the nearest normal of the table), prints
 and centerprints, a configstring the first time a model, sound or image is used (as `SV_FindIndex` broadcast
-one), a baseline the first time an entity shows, then `svc_frame` with the player state as a delta from the
-last frame's (`SV_WritePlayerstateToClient`: the view, the gun with the bob and the lag `SV_CalcGunOffset` gave
+one), a baseline the first time an entity shows, then `svc_frame` (numbered from 1: the client reads a delta from
+frame 0 or less as none, and Quake 2's server never sent a frame 0) with the player state as a delta from the
+last frame's, the first from a zeroed one as the server's was (`SV_WritePlayerstateToClient`: the view, the gun with the bob and the lag `SV_CalcGunOffset` gave
 it, the blend, the stats `G_SetStats` set) and the entities as `MSG_WriteDeltaEntity` wrote them against the
 last frame or the baseline, in number order, one gone `U_REMOVE`d, one unchanged left out (the client carries
 it over). The entities are the frame's rows: the player is 1 (the first client's edict), the models and sprites

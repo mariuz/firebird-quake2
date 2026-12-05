@@ -194,7 +194,7 @@ export function writeDeltaEntity(w, from, to, { newEntity = false, remove = fals
 const loopId = (name) => { let h = 7; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0; return -1000000 - (h >>> 8); };
 
 const nullPs = () => ({ pmType: 0, origin: [0, 0, 0], viewoffset: [0, 0, 0], viewangles: [0, 0, 0], gunindex: 0, gunframe: 0, gunAngles: [0, 0, 0],
-  blend: [0, 0, 0, 0], fov: 90, rdflags: 0, stats: new Array(32).fill(0) });
+  blend: [0, 0, 0, 0], fov: 0, rdflags: 0, stats: new Array(32).fill(0) });   // (zeroed, as the server's delta base was: a first frame sends its fov)
 const q4 = (v) => Math.max(-128, Math.min(127, Math.round(v * 4)));
 const sameArr = (a, b, f = (v) => v) => a.length === b.length && a.every((v, i) => f(v) === f(b[i]));
 
@@ -368,13 +368,16 @@ export class DemoRecorder {
    * its events to the next block.
    */
   /** Whether a tic at this row's time begins a new server frame (the one between folds into the next). */
-  due(row) { return Math.floor(Math.round(row.TIME_ * 20) / 2) > this.serverframe; }
+  // (a server frame a tenth of a second, from 1: the client reads a delta from frame 0 or less as none at all, and
+  // SV_SpawnServer's settling frames kept Quake 2's server from ever sending a frame 0)
+  serverFrame(row) { return Math.floor(Math.round(row.TIME_ * 20) / 2) + 1; }
+  due(row) { return this.serverFrame(row) > this.serverframe; }
 
   frame(row, f, extra = {}) {
     if (this.finished) return false;
     this.events(row, f);
     if (!this.due(row)) return false;
-    const sf = Math.floor(Math.round(row.TIME_ * 20) / 2);
+    const sf = this.serverFrame(row);
     // the entities this frame: the player, the models and sprites, the brush models, the loops' carriers
     const ents = new Map();
     const player = nullState();
