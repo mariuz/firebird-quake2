@@ -365,7 +365,9 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
 
 // a guest's recording (client 2, the host's clients sent it): playernum its number less one, its own entity 2, the host's
 // entity 1 by its id, every other entity past the clients' numbers, and every client's configstring; played back, the
-// view is entity 2 and the host's entity is drawn
+// view is entity 2 and the host's entity is drawn. The clients' entities are on modelindex 255 with skinnum their client
+// number less one (PutClientInServer), which Quake 2 draws with that client's CS_PLAYERSKINS model and skin; a body on
+// the player model (no client's) keeps the model's own index
 {
   const pm = res.placeholders?.get(PLAYER_MODEL);
   const hostEnt = Number((await q("SELECT MAX(id) FROM ents"))[0][0]) + 2000;
@@ -385,12 +387,58 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
   const mi = d5.models.indexOf(PLAYER_MODEL);
   const last = d5.frames.at(-1), row5 = rows5.at(-1);
   const others = [...new Set(d5.frames.flatMap((fr) => [...fr.ents.keys()]))].filter((n) => n !== 1 && n !== 2);
+  const body = others.map((n) => last.ents.get(n)).find((s) => s && near(s.origin[0], row5.PX - 64, COORD));
   check(d5.playernum === 1 && d5.configstrings[CS.MAXCLIENTS] === '2' && d5.configstrings[CS.PLAYERSKINS] === 'host\\female/athena' && d5.configstrings[CS.PLAYERSKINS + 1] === 'guest\\male/grunt'
-    && last.ents.get(1)?.modelindex === mi && near(last.ents.get(2)?.origin[0], row5.PX, COORD) && others.length > 0 && others.every((n) => n > 4),
-    `a guest's recording is client 2's: playernum ${d5.playernum}, the host's entity 1 on the player model, its own 2, the rest from ${Math.min(...others)}, both clients named`);
+    && last.ents.get(1)?.modelindex === 255 && last.ents.get(1)?.skin === 0 && last.ents.get(1)?.frame === 40 && last.ents.get(2)?.modelindex === 255 && last.ents.get(2)?.skin === 1
+    && near(last.ents.get(2)?.origin[0], row5.PX, COORD) && others.length > 0 && others.every((n) => n > 4) && mi > 0 && mi < 255 && body?.modelindex === mi,
+    `a guest's recording is client 2's: playernum ${d5.playernum}, the host's entity 1 and its own 2 on modelindex 255 with skinnum 0 and 1, a body on the player model's own index (${mi}), the rest from ${Math.min(...others)}, both clients named`);
+  // as Quake 2's client draws them: the host's entity with the female model and the athena skin its configstring names,
+  // the guest's own with the male's (left out of the view, RF_VIEWERMODEL), the body with the model its index names
+  const cl5 = clRead(b5), fl = cl5.frames.at(-1);
+  const bodyNum = [...last.ents].find(([, s]) => s === body)?.[0];
+  check(fl.models.get(1)?.model === 'players/female/tris.md2' && fl.models.get(1)?.skin === 'players/female/athena.pcx' && fl.models.get(2)?.model === PLAYER_MODEL
+    && fl.models.get(bodyNum)?.model === PLAYER_MODEL && fl.models.get(bodyNum)?.skin === null,
+    `Quake 2's client draws the host's entity from its CS_PLAYERSKINS (${JSON.stringify(fl.models.get(1))}), the body from its model's index`);
+  // played back here: the host's on the player model's row (the page has no female model: CL_LoadClientinfo's male),
+  // its skin the client number, as the game's own row had it; the body as it was
   const p5 = new DemoPlayer(d5, { modelId: (nm) => demoModelId(res, nm) });
   const st5 = p5.at(last.time);
-  check(st5.ents.filter((e) => e[1] === pm).length === 2 && near(st5.view.x, row5.PX, COORD), 'played back, the view is the guest\'s entity, the host\'s and the body drawn');
+  const host5 = st5.ents.find((e) => e[0] === 1);
+  check(st5.ents.filter((e) => e[1] === pm).length === 2 && host5?.[1] === pm && host5[3] === 0 && host5[2] === 40 && !st5.ents.some((e) => e[0] === 2) && near(st5.view.x, row5.PX, COORD),
+    `played back, the view is the guest's entity, the host's (${JSON.stringify(host5?.slice(1, 4))}) and the body drawn`);
+}
+
+// a client joining while it records is drawn from its configstring as it comes: before its CS_PLAYERSKINS a client with
+// none (the male's), after it the model it names; a client on an index past the configstrings' (none named) the male's
+{
+  const pm = res.placeholders?.get(PLAYER_MODEL);
+  const hostEnt = Number((await q("SELECT MAX(id) FROM ents"))[0][0]) + 3000;
+  const rec6 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname,
+    clients: [{ name: 'host', skin: 'male/grunt', ent: playerEnt }, { name: 'second', skin: 'cyborg/oni911', ent: hostEnt }] });
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) rec6.clientinfo(3, 'third', 'female/jezebel', hostEnt + 1);
+    const row = await session.tic(cmd());
+    const f = await session.frame();
+    f.ents.push([hostEnt, pm, 0, 1, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    if (i >= 4) f.ents.push([hostEnt + 1, pm, 0, 2, row.PX + 96, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    rec6.frame(row, f);
+  }
+  const b6 = rec6.finish();
+  const d6 = parseDemo(b6);
+  asClient(b6, d6, 'a coop recording a client joins');
+  const cl6 = clRead(b6), fl = cl6.frames.at(-1);
+  const on255 = d6.frames.every((fr) => [...fr.ents].every(([n, s]) => (n <= 3) === (s.modelindex === 255)));
+  check(on255 && fl.models.get(2)?.model === 'players/cyborg/tris.md2' && fl.models.get(3)?.model === 'players/female/tris.md2' && fl.models.get(3)?.skin === 'players/female/jezebel.pcx'
+    && d6.models.indexOf(PLAYER_MODEL) < 0,
+    `the clients' entities (1 to 3) and only theirs are on 255, drawn as cyborg and female as their configstrings say, the player model never named: ${fl.models.get(2)?.model}, ${fl.models.get(3)?.model}`);
+  const p6 = new DemoPlayer(d6, { modelId: (nm) => demoModelId(res, nm) });
+  const st6 = p6.at(d6.frames.at(-1).time);
+  check(st6.ents.filter((e) => e[1] === pm).map((e) => e[3]).sort().join() === '1,2', `played back on the player model's row with their client numbers as skins (${st6.ents.filter((e) => e[1] === pm).map((e) => `${e[0]}:${e[3]}`)})`);
+  // a recorder's own models stop at 254 (255 is the clients' mark): the 255th model name gets no index
+  const rec7 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname });
+  let lastIndex = 0, refused = 0;
+  for (let i = 0; i < 300; i++) { const k = rec7.model(`models/test/${i}.md2`); if (k) lastIndex = k; else refused++; }
+  check(lastIndex === 254 && refused > 0, `the recorder's model indices stop at ${lastIndex}, leaving 255 to the clients`);
 }
 
 await db.close();

@@ -18,7 +18,7 @@
 
 import { ANORMS } from './md2.js';
 import { modelName } from './standin.js';
-import { SVC, CS } from './demo.js';
+import { SVC, CS, CLIENT_MODEL } from './demo.js';
 import { WEAPONS, ITEMS, AMMO_ICONS, ARMOR_ICONS, TIMER_ICONS } from './gamedata.js';
 import { viewFrameLerp } from './hud.js';
 
@@ -284,7 +284,7 @@ export class DemoRecorder {
     // the models: the map first, then its inline models in order (SV_SpawnServer: *1 at 2), the rest as they come
     this.modelIndex.set(`maps/${map}.bsp`, 1); this.config(CS.MODELS + 1, `maps/${map}.bsp`);
     const inline = (bsp?.models?.length ?? 1) - 1;
-    for (let i = 1; i <= inline && i + 1 <= 255; i++) { this.modelIndex.set(`*${i}`, i + 1); this.config(CS.MODELS + i + 1, `*${i}`); }
+    for (let i = 1; i <= inline && i + 1 < CLIENT_MODEL; i++) { this.modelIndex.set(`*${i}`, i + 1); this.config(CS.MODELS + i + 1, `*${i}`); }
     // the items' names (STAT_PICKUP_STRING points at one) and the client's skin
     for (let i = 1; i < ITEMS.length; i++) if (ITEMS[i]) this.config(CS.ITEMS + i, ITEMS[i][0]);
     // (the skin userinfo, as CL_ParseClientinfo reads it: model/skin after the name; a client's entity's skinnum is its
@@ -335,6 +335,7 @@ export class DemoRecorder {
     if (i === undefined) {
       if (table.size >= 255) return 0;
       i = (base === CS.MODELS ? Math.max(1, ...table.values()) : table.size) + 1;
+      if (base === CS.MODELS && i >= CLIENT_MODEL) return 0;   // (255 is a client's mark, never a model's configstring)
       table.set(name, i);
       this.config(base + i, name);
     }
@@ -381,9 +382,20 @@ export class DemoRecorder {
     // the entities this frame: the player, the models and sprites, the brush models, the loops' carriers
     const ents = new Map();
     const player = nullState();
+    // (PutClientInServer: a client's entity on modelindex 255, skinnum its client number less one, which the client
+    // draws with that client's CS_PLAYERSKINS model and skin; its own it leaves out of the view)
     player.number = this.client; player.origin = [row.PX, row.PY, row.PZ]; player.angles = [0, row.YAW, 0];
+    player.modelindex = CLIENT_MODEL; player.skin = this.client - 1;
     ents.set(this.client, { id: this.playerEnt, s: player });
     for (const e of f.ents) {
+      const c = this.clientEnts.get(e[0]);
+      if (c) {
+        const s = nullState();
+        s.number = c; s.modelindex = CLIENT_MODEL; s.frame = e[2]; s.skin = c - 1; s.origin = [e[4], e[5], e[6]]; s.angles = [e[7], e[8], e[9]];
+        s.effects = e[10] >>> 0; s.renderfx = (e[13] ?? 0) | (e[11] === 1 ? RF_TRANSLUCENT : 0);
+        ents.set(c, { id: e[0], s });
+        continue;
+      }
       // (a model the pak lacks, a row without a mesh, by its name too: a coop game's other client is the player model's, as Quake recorded it)
       const mi = this.model(modelName(this.res, e[1]));
       if (!mi) continue;

@@ -1977,14 +1977,30 @@ This ends the fiftieth list.
 
 The fifty-first list: the other clients as Quake 2 drew them. In the order they are to be taken.
 
-- **A client's entity on modelindex 255**: Quake 2's game gave every client's entity `s.modelindex = 255`, and the
-  client draws an entity on 255 with the model and skin of its `CS_PLAYERSKINS` entry (`skinnum & 0xff` the client);
-  the recordings here write the other clients on `players/male/tris.md2`'s own index, so Quake 2 draws them with the
-  model's skin list, not their configstring's, and the names and skins the last two lists wrote go unused. The
-  recorder would write a client's entity (the ids it knows as clients) on 255, and `DemoPlayer` would draw 255 from
-  the entity's clientinfo (`players/<model>/tris.md2`, onto the placeholder row and its stand-in here);
-  `cl-read.mjs` would resolve 255 as `CL_AddPacketEntities` does, and `test:record` would hold the coop recordings to
-  it.
+- **A client's entity on modelindex 255**: done. The recorder writes every client's entity (its own and the ids it knows
+  as clients) on modelindex 255 with skinnum the client number less one, as `PutClientInServer` set them, so Quake 2
+  draws each from its `CS_PLAYERSKINS` model and skin, and its own model indices stop at 254 (255 is never a model's
+  configstring). `DemoPlayer.clientModel` draws 255 from the client's configstring as the frames reach it
+  (`players/<model>/tris.md2`, the male's where the page lacks the model, as `CL_LoadClientinfo` fell back: the player
+  model's row and its stand-in here), its skin the client number as the game's row had it. `cl-read.mjs` resolves each
+  frame's models as `CL_AddPacketEntities` did (255 from the clientinfo, the baseclientinfo's male/grunt for a client
+  without one, warned of; a model index with no configstring warned of, not drawn). `test:record` holds a guest's coop
+  recording to it (the host's entity drawn in Quake 2 as female/athena, a body on the player model's own index) and a
+  coop recording a third client joins (drawn as its configstring says from the frame it comes), the clients' entities
+  and only theirs on 255, and the indices stopping at 254.
+
+This ends the fifty-first list.
+
+The fifty-second list: what Quake 2 drew on a client's entity besides the body. In the order they are to be taken.
+
+- **The bodies a client leaves**: `CopyToBodyQue` copied the client's whole entity state onto a body-queue entity, so a
+  corpse kept modelindex 255 and its client's skinnum and was drawn with that client's model and skin. A body here is
+  recorded on the player model's own index; the recorder would know a body's client (the game's `bodyque` row would
+  carry it) and write it on 255 like the client, and `test:record` would follow a coop death and respawn.
+- **The weapon in another client's hand**: `PutClientInServer` set `s.modelindex2 = 255`, which the client draws as the
+  clientinfo's weapon model (`players/<model>/weapon.md2`, or with view weapons the `#w_*.md2` model named by skinnum's
+  second byte, `ShowGun`). The recordings send no `modelindex2`; the recorder would write 255 and the weapon's byte, and
+  `DemoPlayer` and the painter would draw the weapon on the stand-in when a pak has one.
 
 ## Playing the demo
 

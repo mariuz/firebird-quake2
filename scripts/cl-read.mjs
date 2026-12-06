@@ -79,7 +79,8 @@ const copyPs = (p) => ({ ...p, origin: p.origin.slice(), velocity: p.velocity.sl
 
 /**
  * The demo as the client reads it: { error, warnings, protocol, servercount, attractloop, gamedir, playernum, levelname,
- * configstrings, clientinfo, baselines, frames: [{ serverframe, deltaframe, valid, ps, ents: Map(number → state) }],
+ * configstrings, clientinfo, baselines, frames: [{ serverframe, deltaframe, valid, ps, ents: Map(number → state),
+ * models: Map(number → { model, skin, client }) as CL_AddPacketEntities draws each (a client's from its clientinfo) }],
  * sounds, tents, blocks }. `error` is the Com_Error that stopped it (null when it read to the end); `protocol` the version
  * the client is (34, the released game's; the demo pak's own demo is 31, the 3.14 demo's).
  */
@@ -93,6 +94,7 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
   const frames = new Array(UPDATE_BACKUP).fill(null).map(() => ({ valid: false, serverframe: 0, parse_entities: 0, num_entities: 0, ps: nullPs() }));
   const parseEntities = new Array(MAX_PARSE_ENTITIES).fill(null);
   let parseCount = 0;
+  const unnamed = new Set();   // (the clients and models warned of once)
   const baseline = (n) => cl.baselines.get(n) ?? nullState(n);
 
   function parseEntityBits(m) {
@@ -301,7 +303,22 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
           frames[frame.serverframe & UPDATE_MASK] = frame;
           const ents = new Map();
           for (let k = 0; k < frame.num_entities; k++) { const s = parseEntities[(frame.parse_entities + k) & (MAX_PARSE_ENTITIES - 1)]; ents.set(s.number, s); }
-          cl.frames.push({ serverframe: frame.serverframe, deltaframe: frame.deltaframe, valid: frame.valid, ps: frame.ps, ents });
+          // CL_AddPacketEntities' model and skin for each: modelindex 255 a client's (skinnum & 0xff) clientinfo, the
+          // baseclientinfo's (male/grunt) where that client has none; any other its CS_MODELS string, nothing drawn if empty
+          const models = new Map();
+          for (const [num, s] of ents) {
+            if (!s.modelindex) continue;
+            if (s.modelindex === 255) {
+              const ci = cl.clientinfo[s.skinnum & 0xff];
+              if (!ci && !unnamed.has(s.skinnum & 0xff)) { unnamed.add(s.skinnum & 0xff); warn(`entity ${num} is client ${s.skinnum & 0xff}'s, which has no CS_PLAYERSKINS: drawn as male/grunt`); }
+              models.set(num, { model: `players/${ci?.model ?? 'male'}/tris.md2`, skin: `players/${ci?.model ?? 'male'}/${ci?.skin ?? 'grunt'}.pcx`, client: s.skinnum & 0xff });
+            } else {
+              const name = cl.configstrings[CS_MODELS + s.modelindex];
+              if (!name && !unnamed.has(-s.modelindex)) { unnamed.add(-s.modelindex); warn(`entity ${num} is on model ${s.modelindex}, which has no configstring: not drawn`); }
+              if (name) models.set(num, { model: name, skin: null, client: -1 });
+            }
+          }
+          cl.frames.push({ serverframe: frame.serverframe, deltaframe: frame.deltaframe, valid: frame.valid, ps: frame.ps, ents, models });
           if (!frame.valid) warn(`frame ${frame.serverframe} is not valid: the client draws nothing of it`);
           break;
         }
