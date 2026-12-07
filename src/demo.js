@@ -16,6 +16,9 @@ import { ANORMS } from './md2.js';
 export const SVC = { bad: 0, muzzleflash: 1, muzzleflash2: 2, temp_entity: 3, layout: 4, inventory: 5, nop: 6, disconnect: 7, reconnect: 8,
   sound: 9, print: 10, stufftext: 11, serverdata: 12, configstring: 13, spawnbaseline: 14, centerprint: 15, download: 16,
   playerinfo: 17, packetentities: 18, deltapacketentities: 19, frame: 20 };
+// a client's entity's modelindex (PutClientInServer): drawn with the model and skin of its CS_PLAYERSKINS entry, the
+// entity's skinnum (& 0xff) the client
+export const CLIENT_MODEL = 255;
 // the configstrings' layout (q_shared.h): the models from 32, the sounds from 288, the images from 544, the lights from 800
 export const CS = { NAME: 0, CDTRACK: 1, SKY: 2, SKYAXIS: 3, SKYROTATE: 4, STATUSBAR: 5, MAXCLIENTS: 30, MAPCHECKSUM: 31,
   MODELS: 32, SOUNDS: 288, IMAGES: 544, LIGHTS: 800, ITEMS: 1056, PLAYERSKINS: 1312, MAX: 2048 };
@@ -250,7 +253,8 @@ export function parseDemo(buffer) {
   const t0 = demo.frames[0]?.serverframe ?? 0;
   for (const f of demo.frames) f.time = (f.serverframe - t0) * 0.1;
   demo.models = demo.configstrings.slice(CS.MODELS, CS.MODELS + 256);
-  // the player's sexed sounds (*death1.wav: S_RegisterSexedSound) are the male's, as the game here plays them
+  // the player's sexed sounds (*death1.wav: S_RegisterSexedSound) are the male's in this list; DemoPlayer.soundRows
+  // plays each by the sounding entity's client's model (sexedSound)
   demo.sounds = demo.configstrings.slice(CS.SOUNDS, CS.SOUNDS + 256).map((s) => (s[0] === '*' ? `player/male/${s.slice(1)}` : s));
   demo.images = demo.configstrings.slice(CS.IMAGES, CS.IMAGES + 256);
   demo.lights = demo.configstrings.slice(CS.LIGHTS, CS.LIGHTS + 256);
@@ -277,6 +281,51 @@ export class DemoPlayer {
     this.duration = this.frames.length ? this.frames[this.frames.length - 1].time : 0;
     this.played = -1;      // the last frame whose events were given
     this.lightsAt = demo.lights.slice();
+    this.skinsAt = demo.configstrings.slice(CS.PLAYERSKINS, CS.PLAYERSKINS + 256);
+  }
+
+  /**
+   * CL_AddPacketEntities' model for modelindex 255: the client's (skinnum & 0xff) CS_PLAYERSKINS model,
+   * players/<model>/tris.md2, or the male's where the page has no such model (CL_LoadClientinfo's fallback), or where
+   * the client has no configstring (baseclientinfo).
+   */
+  /** A client's model's directory from its CS_PLAYERSKINS (name\\model/skin): male without one. */
+  clientDir(client) {
+    const s = this.skinsAt[client & 0xff] ?? '';
+    const rest = s.slice(s.indexOf('\\') + 1);
+    const m = /^([^/\\]+)[/\\]/.exec(rest)?.[1];
+    return m && s.includes('\\') ? m : 'male';
+  }
+
+  /**
+   * S_RegisterSexedSound: a "*" sound by the sounding entity's client (its number less one) and that client's model,
+   * player/<model>/<name> here (the page's audio falls back to the male's where the pak has no such sound).
+   */
+  sexedSound(ent, base) {
+    return `player/${ent >= 1 && ent <= 256 ? this.clientDir(ent - 1) : 'male'}/${base}`;
+  }
+
+  clientModel(skin) {
+    const dir = this.clientDir(skin);
+    const name = `players/${dir}/tris.md2`;
+    const mid = this.modelId(name);
+    return mid ? { name, mid, dir } : { name: 'players/male/tris.md2', mid: this.modelId('players/male/tris.md2'), dir: 'male' };
+  }
+
+  /**
+   * The weapon in a client's hand (modelindex2 255): cl_weaponmodels (weapon.md2, then the "#" models in CS_MODELS
+   * order) at skinnum's second byte (the first past MAX_CLIENTWEAPONMODELS), from the client's model's directory, else
+   * its weapon.md2, else the male's (CL_LoadClientinfo, CL_AddPacketEntities). Null when the page has none of them.
+   */
+  clientWeapon(skin, dir) {
+    this.weaponModels ??= ['weapon.md2', ...this.demo.models.filter((n) => n && n[0] === '#').map((n) => n.slice(1))];
+    let i = (skin >> 8) & 0xff;
+    if (i >= Math.min(20, this.weaponModels.length)) i = 0;
+    for (const name of [`players/${dir}/${this.weaponModels[i]}`, `players/${dir}/weapon.md2`, `players/male/${this.weaponModels[i]}`, 'players/male/weapon.md2']) {
+      const mid = this.modelId(name);
+      if (mid) return { name, mid };
+    }
+    return null;
   }
 
   /** The frame index at `t` and the fraction toward the next. */
@@ -322,7 +371,10 @@ export class DemoPlayer {
       for (const key of Object.keys(events)) if (key !== 'entityEvents') events[key].push(...fr[key]);
       // the entities' events of the frame (entity_event_t: a footstep, a landing, a fall, an item respawning, a teleport), with the state they came on
       for (const [num, es] of fr.ents) if (es.event) events.entityEvents.push({ ent: num, event: es.event, state: es });
-      for (const [idx, s] of fr.configs) if (idx >= CS.LIGHTS && idx < CS.LIGHTS + 256) this.lightsAt[idx - CS.LIGHTS] = s;
+      for (const [idx, s] of fr.configs) {
+        if (idx >= CS.LIGHTS && idx < CS.LIGHTS + 256) this.lightsAt[idx - CS.LIGHTS] = s;
+        else if (idx >= CS.PLAYERSKINS && idx < CS.PLAYERSKINS + 256) this.skinsAt[idx - CS.PLAYERSKINS] = s;
+      }
     }
     this.played = Math.max(this.played, i);
     const origin = [0, 1, 2].map((k) => lerp(ps.origin[k], qs.origin[k], frac));
@@ -341,17 +393,21 @@ export class DemoPlayer {
       const o = n && Math.hypot(n.origin[0] - s.origin[0], n.origin[1] - s.origin[1], n.origin[2] - s.origin[2]) < 512
         ? [0, 1, 2].map((k) => lerp(s.origin[k], n.origin[k], frac)) : s.origin.slice();
       const a = n ? [0, 1, 2].map((k) => lerpAngle(s.angles[k], n.angles[k], frac)) : s.angles.slice();
-      const name = this.demo.models[s.modelindex] ?? '';
+      const client = s.modelindex === CLIENT_MODEL ? this.clientModel(s.skin) : null;
+      const name = client ? client.name : this.demo.models[s.modelindex] ?? '';
       if (s.sound) { const snd = this.demo.sounds[s.sound]; if (snd) { const at = this.soundOrigin(s, o); loops.push([snd, at[0], at[1], at[2]]); } }
       if (!name) continue;
       if (name[0] === '*') { brushes.push({ name, origin: o, angles: a, frame: s.frame, effects: s.effects, number: num }); continue; }
-      const mid = this.modelId(name);
+      const mid = client ? client.mid : this.modelId(name);
       if (!mid) continue;
       const kind = name.endsWith('.sp2') ? 'S' : 'M';
       // [id, model, frame, skin, x, y, z, pitch, yaw, roll, effects, alpha, kind, renderfx, oldframe, backlerp] as decodeFrame
       // and FrameLerp lay a row out: the frame the newer server frame's, blended from the older's by what is left of the way
       const fr = n ? n.frame : s.frame;
-      ents.push([num, mid, fr, s.skin, o[0], o[1], o[2], a[0], a[1], a[2], s.effects, s.renderfx & 32 ? 1 : 0, kind, s.renderfx, s.frame, fr !== s.frame ? 1 - frac : 0]);
+      ents.push([num, mid, fr, client ? s.skin & 0xff : s.skin, o[0], o[1], o[2], a[0], a[1], a[2], s.effects, s.renderfx & 32 ? 1 : 0, kind, s.renderfx, s.frame, fr !== s.frame ? 1 - frac : 0]);
+      // (the weapon in a client's hand, on the body's frame and place, never a custom skin: drawn when the page has it)
+      const gun = client && s.modelindex2 === CLIENT_MODEL ? this.clientWeapon(s.skin, client.dir) : null;
+      if (gun) ents.push([num, gun.mid, fr, 0, o[0], o[1], o[2], a[0], a[1], a[2], s.effects, s.renderfx & 32 ? 1 : 0, 'M', s.renderfx, s.frame, fr !== s.frame ? 1 - frac : 0]);
     }
     const lights = new Float32Array(64);
     for (let k = 0; k < 64; k++) { const p = this.lightsAt[k]; if (p) lights[k] = (p.charCodeAt(Math.floor(t * 10) % p.length) - 97) / 12.5; }
@@ -372,7 +428,8 @@ export class DemoPlayer {
       const s = frame.ents.get(ent); return s ? this.soundOrigin(s) : [view.x, view.y, view.z];
     };
     for (const s of events.sounds) {
-      const name = this.demo.sounds[s.num];
+      const raw = this.demo.configstrings[CS.SOUNDS + s.num] ?? '';
+      const name = raw[0] === '*' ? this.sexedSound(s.ent ?? self, raw.slice(1)) : this.demo.sounds[s.num];
       if (!name) continue;
       const p = s.pos ?? where(s.ent ?? this.demo.playernum + 1);
       rows.push([s.id, 0, s.ent, s.chan, name, s.vol, s.attn, p[0], p[1], p[2]]);
@@ -389,7 +446,7 @@ export class DemoPlayer {
     // landing (3, player/land1.wav), a fall (4, *fall2.wav, the male's here) and a far one (5, *fall1.wav), a teleport (6, misc/tele1.wav)
     for (const e of events.entityEvents ?? []) {
       const name = e.event === 1 ? 'items/respawn1.wav' : e.event === 2 ? (footsteps ? `player/step${1 + Math.floor(random() * 4)}.wav` : null)
-        : e.event === 3 ? 'player/land1.wav' : e.event === 4 ? 'player/male/fall2.wav' : e.event === 5 ? 'player/male/fall1.wav' : e.event === 6 ? 'misc/tele1.wav' : null;
+        : e.event === 3 ? 'player/land1.wav' : e.event === 4 ? this.sexedSound(e.ent, 'fall2.wav') : e.event === 5 ? this.sexedSound(e.ent, 'fall1.wav') : e.event === 6 ? 'misc/tele1.wav' : null;
       if (!name) continue;
       const p = e.ent === self ? [view.x, view.y, view.z] : this.soundOrigin(e.state);
       const idle = e.event === 1 || e.event === 6;

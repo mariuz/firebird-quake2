@@ -17,10 +17,18 @@
 // decodeFrame's rows of each tic.
 
 import { ANORMS } from './md2.js';
-import { modelName } from './standin.js';
-import { SVC, CS } from './demo.js';
+import { modelName, PLAYER_MODEL } from './standin.js';
+import { SVC, CS, CLIENT_MODEL } from './demo.js';
 import { WEAPONS, ITEMS, AMMO_ICONS, ARMOR_ICONS, TIMER_ICONS } from './gamedata.js';
 import { viewFrameLerp } from './hud.js';
+
+// the view weapons' models (SP_worldspawn's precache, "#" before the name), in WEAP_'s order: ITEMS 7 to 17's icons
+export const VWEP = ITEMS.slice(7, 18).map((it) => it[1]);
+/** A WP_ bit's weapmodel (g_items.c: WEAP_BLASTER 1 to WEAP_BFG 11, in the bits' order), 0 for none. */
+export function weapModel(bit) {
+  const k = Math.log2(bit ?? 0);
+  return Number.isInteger(k) && k >= 0 && k < VWEP.length ? k + 1 : 0;
+}
 
 export const PROTOCOL = 34;      // the released Quake 2's (3.20); the 3.14 demo's own are 31
 export const MAX_CLIENTS = 4;    // a coop game's or a deathmatch's most clients here (the session's two to four)
@@ -238,7 +246,7 @@ export function writePlayerstate(w, old, ps) {
  * Then `frame(row, f, extra)` for each tic's Q2_TIC row and decoded frame, and `finish()` for the file.
  */
 export class DemoRecorder {
-  constructor({ map, res, bsp, mapBytes = null, setup = {}, playerEnt = 0, brushNames = new Map(), levelname = '', protocol = PROTOCOL, fov = 90, netname = 'player', skin = 'male/grunt', clients = null, client = 1, blockMax = MAX_MSGLEN } = {}) {
+  constructor({ map, res, bsp, mapBytes = null, setup = {}, playerEnt = 0, brushNames = new Map(), levelname = '', protocol = PROTOCOL, fov = 90, netname = 'player', skin = 'male/grunt', clients = null, client = 1, blockMax = MAX_MSGLEN, isBody = null } = {}) {
     this.map = map;
     this.res = res;
     this.bsp = bsp;
@@ -247,6 +255,7 @@ export class DemoRecorder {
     this.playerEnt = playerEnt;
     this.client = Math.max(1, Math.min(MAX_CLIENTS, Math.floor(client) || 1));
     this.clientEnts = new Map();        // a client's entity id → its client number (its demo entity number)
+    this.isBody = isBody;               // (id) → whether an entity on the player model is a body a client left (not the actor)
     this.brushNames = brushNames;
     this.blockMax = blockMax;
     this.out = new Writer(1 << 16);
@@ -284,14 +293,17 @@ export class DemoRecorder {
     // the models: the map first, then its inline models in order (SV_SpawnServer: *1 at 2), the rest as they come
     this.modelIndex.set(`maps/${map}.bsp`, 1); this.config(CS.MODELS + 1, `maps/${map}.bsp`);
     const inline = (bsp?.models?.length ?? 1) - 1;
-    for (let i = 1; i <= inline && i + 1 <= 255; i++) { this.modelIndex.set(`*${i}`, i + 1); this.config(CS.MODELS + i + 1, `*${i}`); }
+    for (let i = 1; i <= inline && i + 1 < CLIENT_MODEL; i++) { this.modelIndex.set(`*${i}`, i + 1); this.config(CS.MODELS + i + 1, `*${i}`); }
+    // the view weapons (SP_worldspawn's "#w_blaster.md2" to "#w_bfg.md2"), which the client lists after weapon.md2 in
+    // CS_MODELS order: a client's skinnum's second byte picks one for the weapon in its hand (modelindex2 255)
+    for (const w of VWEP) this.model(`#${w}.md2`);
     // the items' names (STAT_PICKUP_STRING points at one) and the client's skin
     for (let i = 1; i < ITEMS.length; i++) if (ITEMS[i]) this.config(CS.ITEMS + i, ITEMS[i][0]);
     // (the skin userinfo, as CL_ParseClientinfo reads it: model/skin after the name; a client's entity's skinnum is its
     // number less one, which the client looks up here: CS_PLAYERSKINS + n for each client the game has)
     if (clients) clients.forEach((c, i) => this.clientinfo(i + 1, c?.name, c?.skin, c?.ent));
     else this.clientinfo(this.client, netname, skin);
-    this.pending.byte(SVC.stufftext).string('precache\n');
+    this.room(11).byte(SVC.stufftext).string('precache\n');   // (through room: the configstrings can come near a block's end)
     this.flush(this.pending); this.pending = new Writer(2048);
   }
 
@@ -335,6 +347,7 @@ export class DemoRecorder {
     if (i === undefined) {
       if (table.size >= 255) return 0;
       i = (base === CS.MODELS ? Math.max(1, ...table.values()) : table.size) + 1;
+      if (base === CS.MODELS && i >= CLIENT_MODEL) return 0;   // (255 is a client's mark, never a model's configstring)
       table.set(name, i);
       this.config(base + i, name);
     }
@@ -381,9 +394,36 @@ export class DemoRecorder {
     // the entities this frame: the player, the models and sprites, the brush models, the loops' carriers
     const ents = new Map();
     const player = nullState();
+    // (PutClientInServer: a client's entity on modelindex 255, skinnum its client number less one, which the client
+    // draws with that client's CS_PLAYERSKINS model and skin; its own it leaves out of the view)
     player.number = this.client; player.origin = [row.PX, row.PY, row.PZ]; player.angles = [0, row.YAW, 0];
+    player.modelindex = CLIENT_MODEL; player.skin = (this.client - 1) | (weapModel(row.WEAPON) << 8);
+    player.modelindex2 = row.DEAD ? 0 : CLIENT_MODEL;
     ents.set(this.client, { id: this.playerEnt, s: player });
     for (const e of f.ents) {
+      const c = this.clientEnts.get(e[0]);
+      if (c) {
+        const s = nullState();
+        // (the weapon in its hand: modelindex2 255 and skinnum's second byte its weapmodel, ChangeWeapon; none once dead,
+        // player_die; a client whose weapon the frame does not say (a guest's recording) the client's weapon.md2)
+        const w = extra.weapons?.get(e[0]);
+        s.number = c; s.modelindex = CLIENT_MODEL; s.modelindex2 = w?.[1] ? 0 : CLIENT_MODEL; s.frame = e[2]; s.skin = (c - 1) | (weapModel(w?.[0]) << 8);
+        s.origin = [e[4], e[5], e[6]]; s.angles = [e[7], e[8], e[9]];
+        s.effects = e[10] >>> 0; s.renderfx = (e[13] ?? 0) | (e[11] === 1 ? RF_TRANSLUCENT : 0);
+        ents.set(c, { id: e[0], s });
+        continue;
+      }
+      // (CopyToBodyQue: a body a client left keeps the client's state, modelindex 255 and its skinnum, so it is drawn
+      // with that client's model and skin; the actor, on the same model, keeps the model's own index)
+      if (this.isBody && e[1] && modelName(this.res, e[1]) === PLAYER_MODEL && this.isBody(e[0])) {
+        const n = this.number(e[0]);
+        if (!n) continue;
+        const s = nullState();
+        s.number = n; s.modelindex = CLIENT_MODEL; s.frame = e[2]; s.skin = (e[3] ?? 0) & 0xff; s.origin = [e[4], e[5], e[6]]; s.angles = [e[7], e[8], e[9]];
+        s.effects = e[10] >>> 0; s.renderfx = (e[13] ?? 0) | (e[11] === 1 ? RF_TRANSLUCENT : 0);
+        ents.set(n, { id: e[0], s });
+        continue;
+      }
       // (a model the pak lacks, a row without a mesh, by its name too: a coop game's other client is the player model's, as Quake recorded it)
       const mi = this.model(modelName(this.res, e[1]));
       if (!mi) continue;
@@ -480,9 +520,13 @@ export class DemoRecorder {
   /** The tic's sounds, temporary entities and prints as messages before the frame (SV_StartSound, gi.multicast, gi.cprintf). */
   events(row, f) {
     for (const s of f.sounds) {
-      const si = this.sound(s[4]);
-      if (!si) continue;
       const n = s[2] != null ? this.number(s[2]) : 0;
+      // (a client's own sounds by its model: the game named them "*pain50_1.wav", which the client resolves by the
+      // sounding entity's CS_PLAYERSKINS model, S_RegisterSexedSound; the game here names them player/male/ or
+      // player/female/ by the gender userinfo, and the actor's, no client's, stay as they are)
+      const sexed = n && (n === this.client || this.clientEnts.has(s[2])) ? /^player\/(?:male|female)\/(.+)$/.exec(s[4]) : null;
+      const si = this.sound(sexed ? `*${sexed[1]}` : s[4]);
+      if (!si) continue;
       const w = this.room(16);
       w.byte(SVC.sound).byte(SND.VOLUME | SND.ATTENUATION | SND.POS | SND.ENT).byte(si).byte(Math.round(Math.max(0, Math.min(1, s[5] ?? 1)) * 255)).byte(Math.round(Math.max(0, Math.min(3.98, s[6] ?? 1)) * 64));
       w.short((n << 3) | ((s[3] ?? 0) & 7)).pos([s[7], s[8], s[9]]);

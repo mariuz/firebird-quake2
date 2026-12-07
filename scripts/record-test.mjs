@@ -15,7 +15,7 @@ import { Pak, loadColormap } from '../src/pak.js';
 import { createSchema, loadResources, SQL_FILES } from '../src/loader.js';
 import { Session } from '../src/session.js';
 import { parseDemo, DemoPlayer, CS } from '../src/demo.js';
-import { DemoRecorder, Writer, writeDeltaEntity, md4hex, blockChecksum, dirToByte, PROTOCOL, MAX_MSGLEN, STATUSBAR } from '../src/record.js';
+import { DemoRecorder, VWEP, weapModel, Writer, writeDeltaEntity, md4hex, blockChecksum, dirToByte, PROTOCOL, MAX_MSGLEN, STATUSBAR } from '../src/record.js';
 import { Renderer, lightPoint, entityFrame } from '../src/renderer.js';
 import { Link, Loopback, HostLink, GuestLink } from '../src/net.js';
 import { ITEMS } from '../src/gamedata.js';
@@ -137,7 +137,7 @@ const inline = setup.bsp.models.length - 1;
 check(demo.models[2] === '*1' && demo.models[inline + 1] === `*${inline}` && !demo.models[inline + 2]?.startsWith('*'), `the map's ${inline} inline models at 2…, as SV_SpawnServer numbered them`);
 check(ITEMS.every((it, i) => !it || demo.configstrings[CS.ITEMS + i] === it[0]), 'CS_ITEMS carries every item\'s name');
 const namedModels = demo.models.filter((m) => m && m[0] !== '*' && m !== demo.map);
-check(namedModels.length > 5 && namedModels.every((m) => pak.has(m)) && namedModels.includes('models/weapons/v_blast/tris.md2'), `the ${namedModels.length} models named are in the pak, the blaster in hand among them`);
+check(namedModels.length > 5 && namedModels.every((m) => pak.has(m) || VWEP.includes(m.slice(1, -4))) && namedModels.includes('models/weapons/v_blast/tris.md2'), `the ${namedModels.length} models named are in the pak (the view weapons' "#" names aside), the blaster in hand among them`);
 const namedSounds = demo.sounds.filter(Boolean);
 check(namedSounds.length > 3 && namedSounds.every((s) => pak.has(`sound/${s}`)) && namedSounds.includes('weapons/blastf1a.wav'), `so are the ${namedSounds.length} sounds, the blaster's shot among them`);
 check(demo.images.filter(Boolean).includes('i_health'), `and the images (${demo.images.filter(Boolean).join(', ')})`);
@@ -365,18 +365,23 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
 
 // a guest's recording (client 2, the host's clients sent it): playernum its number less one, its own entity 2, the host's
 // entity 1 by its id, every other entity past the clients' numbers, and every client's configstring; played back, the
-// view is entity 2 and the host's entity is drawn
+// view is entity 2 and the host's entity is drawn. The clients' entities are on modelindex 255 with skinnum their client
+// number less one (PutClientInServer), which Quake 2 draws with that client's CS_PLAYERSKINS model and skin; a body a
+// client left keeps its client's state (CopyToBodyQue), on 255 with that client's skinnum, and the actor on the same
+// model keeps the model's own index
 {
   const pm = res.placeholders?.get(PLAYER_MODEL);
   const hostEnt = Number((await q("SELECT MAX(id) FROM ents"))[0][0]) + 2000;
   const rec5 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt: 0, brushNames, levelname, client: 2,
-    clients: [{ name: 'host', skin: 'female/athena', ent: hostEnt }, { name: 'guest', skin: 'male/grunt', ent: hostEnt + 1 }] });
+    clients: [{ name: 'host', skin: 'female/athena', ent: hostEnt }, { name: 'guest', skin: 'male/grunt', ent: hostEnt + 1 }],
+    isBody: (id) => id === hostEnt + 5 });
   const rows5 = [];
   for (let i = 0; i < 6; i++) {
     const row = await session.tic(cmd());
     const f = await session.frame();
     f.ents.push([hostEnt, pm, 40, 0, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
-    f.ents.push([hostEnt + 5, pm, 0, 0, row.PX - 64, row.PY, row.PZ, 0, 0, 0, 0, 0, 'M', 0]);   // (a body on the player model: no client's)
+    f.ents.push([hostEnt + 5, pm, 0, 0, row.PX - 64, row.PY, row.PZ, 0, 0, 0, 0, 0, 'M', 0]);   // (the host's body, its skin the host's number)
+    f.ents.push([hostEnt + 6, pm, 3, 0, row.PX, row.PY + 64, row.PZ, 0, 0, 0, 0, 0, 'M', 0]);   // (the actor on the player model: no body)
     if (rec5.frame(row, f)) rows5.push(row);
   }
   const b5 = rec5.finish();
@@ -385,12 +390,102 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
   const mi = d5.models.indexOf(PLAYER_MODEL);
   const last = d5.frames.at(-1), row5 = rows5.at(-1);
   const others = [...new Set(d5.frames.flatMap((fr) => [...fr.ents.keys()]))].filter((n) => n !== 1 && n !== 2);
+  const body = others.map((n) => last.ents.get(n)).find((s) => s && near(s.origin[0], row5.PX - 64, COORD));
+  const actor = others.map((n) => last.ents.get(n)).find((s) => s && near(s.origin[1], row5.PY + 64, COORD));
   check(d5.playernum === 1 && d5.configstrings[CS.MAXCLIENTS] === '2' && d5.configstrings[CS.PLAYERSKINS] === 'host\\female/athena' && d5.configstrings[CS.PLAYERSKINS + 1] === 'guest\\male/grunt'
-    && last.ents.get(1)?.modelindex === mi && near(last.ents.get(2)?.origin[0], row5.PX, COORD) && others.length > 0 && others.every((n) => n > 4),
-    `a guest's recording is client 2's: playernum ${d5.playernum}, the host's entity 1 on the player model, its own 2, the rest from ${Math.min(...others)}, both clients named`);
+    && last.ents.get(1)?.modelindex === 255 && last.ents.get(1)?.skin === 0 && last.ents.get(1)?.frame === 40 && last.ents.get(2)?.modelindex === 255 && (last.ents.get(2)?.skin & 0xff) === 1 && last.ents.get(2).skin >> 8 === weapModel(row5.WEAPON) && weapModel(row5.WEAPON) > 0
+    && last.ents.get(1).modelindex2 === 255 && last.ents.get(2).modelindex2 === 255
+    && near(last.ents.get(2)?.origin[0], row5.PX, COORD) && others.length > 0 && others.every((n) => n > 4) && mi > 0 && mi < 255 && body?.modelindex === 255 && body.skin === 0 && actor?.modelindex === mi && actor.frame === 3,
+    `a guest's recording is client 2's: playernum ${d5.playernum}, the host's entity 1 and its own 2 on modelindex 255 with skinnum 0 and 1, the host's body on 255 with the host's, the actor on the player model's own index (${mi}), the rest from ${Math.min(...others)}, both clients named`);
+  // as Quake 2's client draws them: the host's entity and its body with the female model and the athena skin its
+  // configstring names, the guest's own with the male's (left out of the view, RF_VIEWERMODEL), the actor with the
+  // model its index names
+  const cl5 = clRead(b5), fl = cl5.frames.at(-1);
+  const bodyNum = [...last.ents].find(([, s]) => s === body)?.[0], actorNum = [...last.ents].find(([, s]) => s === actor)?.[0];
+  check(fl.models.get(1)?.model === 'players/female/tris.md2' && fl.models.get(1)?.skin === 'players/female/athena.pcx' && fl.models.get(2)?.model === PLAYER_MODEL
+    && fl.models.get(bodyNum)?.skin === 'players/female/athena.pcx' && fl.models.get(actorNum)?.model === PLAYER_MODEL && fl.models.get(actorNum)?.skin === null,
+    `Quake 2's client draws the host's entity and its body from its CS_PLAYERSKINS (${JSON.stringify(fl.models.get(bodyNum))}), the actor from its model's index`);
+  // played back here: the host's on the player model's row (the page has no female model: CL_LoadClientinfo's male),
+  // its skin the client number, as the game's own row had it; the body as it was
   const p5 = new DemoPlayer(d5, { modelId: (nm) => demoModelId(res, nm) });
   const st5 = p5.at(last.time);
-  check(st5.ents.filter((e) => e[1] === pm).length === 2 && near(st5.view.x, row5.PX, COORD), 'played back, the view is the guest\'s entity, the host\'s and the body drawn');
+  const host5 = st5.ents.find((e) => e[0] === 1);
+  check(st5.ents.filter((e) => e[1] === pm).length === 3 && host5?.[1] === pm && host5[3] === 0 && host5[2] === 40 && !st5.ents.some((e) => e[0] === 2) && near(st5.view.x, row5.PX, COORD),
+    `played back, the view is the guest's entity, the host's (${JSON.stringify(host5?.slice(1, 4))}), its body and the actor drawn`);
+}
+
+// a client joining while it records is drawn from its configstring as it comes: before its CS_PLAYERSKINS a client with
+// none (the male's), after it the model it names; a client on an index past the configstrings' (none named) the male's
+{
+  const pm = res.placeholders?.get(PLAYER_MODEL);
+  const hostEnt = Number((await q("SELECT MAX(id) FROM ents"))[0][0]) + 3000;
+  const rec6 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname,
+    clients: [{ name: 'host', skin: 'male/grunt', ent: playerEnt }, { name: 'second', skin: 'cyborg/oni911', ent: hostEnt }] });
+  // (the second client holds the machinegun, the third the railgun until it dies at the sixth tic: the weapon in each
+  // hand as the host's player rows say, and none on a dead client)
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) rec6.clientinfo(3, 'third', 'female/jezebel', hostEnt + 1);
+    const row = await session.tic(cmd());
+    const f = await session.frame();
+    f.ents.push([hostEnt, pm, 0, 1, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    if (i >= 4) f.ents.push([hostEnt + 1, pm, 0, 2, row.PX + 96, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    // (the clients' own sounds as the game names them by gender, and the actor's, no client's, on the same names)
+    if (i === 5) {
+      f.sounds.push([9001, 0, playerEnt, 2, 'player/male/jump1.wav', 1, 1, row.PX, row.PY, row.PZ]);
+      f.sounds.push([9002, 0, hostEnt, 2, 'player/male/pain50_1.wav', 1, 1, row.PX + 64, row.PY, row.PZ]);
+      f.sounds.push([9003, 0, hostEnt + 1, 2, 'player/female/death2.wav', 1, 1, row.PX + 96, row.PY, row.PZ]);
+      f.sounds.push([9004, 0, hostEnt + 40, 2, 'player/male/pain100_1.wav', 1, 1, row.PX, row.PY + 64, row.PZ]);
+    }
+    rec6.frame(row, f, { weapons: new Map([[hostEnt, [8, false]], [hostEnt + 1, [512, i >= 6]]]) });
+  }
+  const b6 = rec6.finish();
+  const d6 = parseDemo(b6);
+  asClient(b6, d6, 'a coop recording a client joins');
+  const cl6 = clRead(b6), fl = cl6.frames.at(-1);
+  const on255 = d6.frames.every((fr) => [...fr.ents].every(([n, s]) => (n <= 3) === (s.modelindex === 255)));
+  check(on255 && fl.models.get(2)?.model === 'players/cyborg/tris.md2' && fl.models.get(3)?.model === 'players/female/tris.md2' && fl.models.get(3)?.skin === 'players/female/jezebel.pcx'
+    && d6.models.indexOf(PLAYER_MODEL) < 0,
+    `the clients' entities (1 to 3) and only theirs are on 255, drawn as cyborg and female as their configstrings say, the player model never named: ${fl.models.get(2)?.model}, ${fl.models.get(3)?.model}`);
+  const p6 = new DemoPlayer(d6, { modelId: (nm) => demoModelId(res, nm) });
+  const st6 = p6.at(d6.frames.at(-1).time);
+  check(st6.ents.filter((e) => e[1] === pm).map((e) => e[3]).sort().join() === '1,2' && st6.ents.length === p6.at(d6.frames.at(-1).time).ents.length,
+    `played back on the player model's row with their client numbers as skins, no weapon drawn where the page has none (${st6.ents.filter((e) => e[1] === pm).map((e) => `${e[0]}:${e[3]}`)})`);
+  // the weapons: the view weapons named after the inline models in WEAP_'s order, the second client's machinegun
+  // (weapmodel 4) in its hand, the third's railgun (10) until it died, then none; Quake 2's client draws the cyborg's
+  // w_machinegun.md2; here, a page with players/male/w_machinegun.md2 draws it on the second client's frame and place
+  const hashes = d6.models.filter((n) => n && n[0] === '#');
+  const sec = d6.frames.at(-1).ents.get(2), third = d6.frames.at(-1).ents.get(3), thirdBefore = d6.frames.find((fr) => fr.ents.get(3))?.ents.get(3);
+  check(hashes.join() === VWEP.map((w) => `#${w}.md2`).join() && hashes.length === 11 && sec?.modelindex2 === 255 && sec.skin >> 8 === 4
+    && thirdBefore?.modelindex2 === 255 && thirdBefore.skin >> 8 === 10 && third?.modelindex2 === 0,
+    `the view weapons are named (${hashes[0]} to ${hashes.at(-1)}), the second client's machinegun in its hand (${sec?.skin >> 8}), the third's railgun (${thirdBefore?.skin >> 8}) until it died (modelindex2 ${third?.modelindex2})`);
+  check(fl.models.get(2)?.weapon === 'players/cyborg/w_machinegun.md2' && fl.models.get(3)?.weapon === null && cl6.frames.some((fr) => fr.models.get(3)?.weapon === 'players/female/w_railgun.md2'),
+    `Quake 2's client draws the weapons from the clients' directories: ${fl.models.get(2)?.weapon}, ${cl6.frames.find((fr) => fr.models.get(3)?.weapon)?.models.get(3).weapon}`);
+  // the sounds: a client's own as "*" names, which Quake 2's client resolves by the entity's model (S_RegisterSexedSound:
+  // the host's jump the male's, the cyborg's pain from players/cyborg, the female's death from players/female), the
+  // actor's kept as named; played back here by the client's model too, the page's audio falling back to the male's
+  const snd = (nm) => d6.configstrings.slice(CS.SOUNDS, CS.SOUNDS + 256).includes(nm);
+  const sx = (ent) => cl6.sexed.find((e) => e.ent === ent)?.file;
+  check(snd('*jump1.wav') && snd('*pain50_1.wav') && snd('*death2.wav') && snd('player/male/pain100_1.wav') && !snd('player/male/jump1.wav')
+    && sx(1) === 'players/male/jump1.wav' && sx(2) === 'players/cyborg/pain50_1.wav' && sx(3) === 'players/female/death2.wav' && cl6.sexed.length === 3,
+    `a client's own sounds are "*" names, the actor's as named; Quake 2's client plays ${cl6.sexed.map((e) => `${e.ent}: ${e.file}`).join(', ')}`);
+  const p6s = new DemoPlayer(d6, { modelId: (nm) => demoModelId(res, nm) });
+  const evs = { sounds: [], fx: [], prints: [], centerprints: [], flashes: [], configs: [], entityEvents: [] };
+  for (const fr of d6.frames) { p6s.at(fr.time); evs.sounds.push(...fr.sounds); }
+  const rows6 = p6s.soundRows(evs, d6.frames.at(-1), p6s.at(d6.frames.at(-1).time).view, () => 0).rows.map((r) => r[4]);
+  const fall = p6s.soundRows({ ...evs, sounds: [], entityEvents: [{ ent: 3, event: 4, state: d6.frames.at(-1).ents.get(3) }] }, d6.frames.at(-1), p6s.at(d6.frames.at(-1).time).view, () => 0).rows[0]?.[4];
+  check(['player/male/jump1.wav', 'player/cyborg/pain50_1.wav', 'player/female/death2.wav', 'player/male/pain100_1.wav'].every((nm) => rows6.includes(nm)) && fall === 'player/female/fall2.wav',
+    `played back here by each client's model (${rows6.filter((nm) => /^player\/(male|cyborg|female)\/(jump|pain|death)/.test(nm)).join(', ')}), the third's fall too (${fall})`);
+  const gunId = 9999;
+  const p6g = new DemoPlayer(d6, { modelId: (nm) => (nm === 'players/male/w_machinegun.md2' ? gunId : demoModelId(res, nm)) });
+  const stg = p6g.at(d6.frames.at(-1).time);
+  const gun = stg.ents.find((e) => e[1] === gunId), body2 = stg.ents.find((e) => e[0] === 2 && e[1] === pm);
+  check(gun && body2 && gun[0] === 2 && gun[3] === 0 && gun[2] === body2[2] && gun[4] === body2[4] && stg.ents.filter((e) => e[1] === gunId).length === 1,
+    `a page that has the weapon's model draws it in the second client's hand (the male's for the cyborg, CL_LoadClientinfo's fallback), on its frame and place; none for the dead third`);
+  // a recorder's own models stop at 254 (255 is the clients' mark): the 255th model name gets no index
+  const rec7 = new DemoRecorder({ map: 'demo1', res, bsp: setup.bsp, mapBytes, setup, playerEnt, brushNames, levelname });
+  let lastIndex = 0, refused = 0;
+  for (let i = 0; i < 300; i++) { const k = rec7.model(`models/test/${i}.md2`); if (k) lastIndex = k; else refused++; }
+  check(lastIndex === 254 && refused > 0, `the recorder's model indices stop at ${lastIndex}, leaving 255 to the clients`);
 }
 
 await db.close();

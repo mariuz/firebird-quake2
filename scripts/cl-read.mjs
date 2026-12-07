@@ -18,6 +18,7 @@ const MAX_CONFIGSTRINGS = 2080;
 const UPDATE_BACKUP = 16, UPDATE_MASK = UPDATE_BACKUP - 1;
 const MAX_PARSE_ENTITIES = 1024;
 const NUMVERTEXNORMALS = 162;
+const MAX_CLIENTWEAPONMODELS = 20;
 const CS_STATUSBAR = 5, CS_AIRACCEL = 29, CS_MODELS = 32, CS_SOUNDS = 288, CS_PLAYERSKINS = 1312;
 
 // svc_ops_e
@@ -79,7 +80,8 @@ const copyPs = (p) => ({ ...p, origin: p.origin.slice(), velocity: p.velocity.sl
 
 /**
  * The demo as the client reads it: { error, warnings, protocol, servercount, attractloop, gamedir, playernum, levelname,
- * configstrings, clientinfo, baselines, frames: [{ serverframe, deltaframe, valid, ps, ents: Map(number → state) }],
+ * configstrings, clientinfo, baselines, frames: [{ serverframe, deltaframe, valid, ps, ents: Map(number → state),
+ * models: Map(number → { model, skin, client }) as CL_AddPacketEntities draws each (a client's from its clientinfo) }],
  * sounds, tents, blocks }. `error` is the Com_Error that stopped it (null when it read to the end); `protocol` the version
  * the client is (34, the released game's; the demo pak's own demo is 31, the 3.14 demo's).
  */
@@ -87,12 +89,13 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const cl = { error: null, warnings: [], protocol: 0, servercount: 0, attractloop: 0, gamedir: '', playernum: 0, levelname: '',
-    configstrings: new Array(MAX_CONFIGSTRINGS).fill(''), clientinfo: [], baselines: new Map(), frames: [], sounds: 0, tents: 0, blocks: 0, ended: false };
+    configstrings: new Array(MAX_CONFIGSTRINGS).fill(''), clientinfo: [], baselines: new Map(), frames: [], sounds: 0, sexed: [], tents: 0, blocks: 0, ended: false };
   const warn = (s) => cl.warnings.push(`block ${cl.blocks}: ${s}`);
   let serverdata = false;
   const frames = new Array(UPDATE_BACKUP).fill(null).map(() => ({ valid: false, serverframe: 0, parse_entities: 0, num_entities: 0, ps: nullPs() }));
   const parseEntities = new Array(MAX_PARSE_ENTITIES).fill(null);
   let parseCount = 0;
+  const unnamed = new Set();   // (the clients and models warned of once)
   const baseline = (n) => cl.baselines.get(n) ?? nullState(n);
 
   function parseEntityBits(m) {
@@ -250,9 +253,19 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
           if (flags & SND_VOLUME) m.ReadByte();
           if (flags & SND_ATTENUATION) m.ReadByte();
           if (flags & SND_OFFSET) m.ReadByte();
-          if (flags & SND_ENT) { const channel = m.ReadShort(); const ent = channel >> 3; if (ent > MAX_EDICTS) throw new ClientError(`CL_ParseStartSoundPacket: ent = ${ent}`); }
+          let ent = 0;
+          if (flags & SND_ENT) { const channel = m.ReadShort(); ent = channel >> 3; if (ent > MAX_EDICTS) throw new ClientError(`CL_ParseStartSoundPacket: ent = ${ent}`); }
           if (flags & SND_POS) m.ReadPos();
-          if (!cl.configstrings[CS_SOUNDS + num]) warn(`sound ${num} has no configstring (the client drops it)`);
+          const name = cl.configstrings[CS_SOUNDS + num];
+          if (!name) warn(`sound ${num} has no configstring (the client drops it)`);
+          // (S_StartSound: a "*" sound by the entity's client, S_RegisterSexedSound: CS_PLAYERSKINS + number - 1's model,
+          // #players/<model>/<name>, the male's player/male/<name> where that file is missing)
+          if (name && name[0] === '*') {
+            if (ent < 1 || ent > MAX_CLIENTS) warn(`sound ${name} on entity ${ent}, no client's: the client reads another configstring for its model`);
+            const ci = ent >= 1 && ent <= MAX_CLIENTS ? cl.configstrings[CS_PLAYERSKINS + ent - 1] : '';
+            const model = ci.includes('\\') ? ci.slice(ci.indexOf('\\') + 1).split(/[/\\]/)[0] : '';
+            cl.sexed.push({ ent, sound: name, file: `players/${model || 'male'}/${name.slice(1)}` });
+          }
           cl.sounds++;
           break;
         }
@@ -301,7 +314,31 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
           frames[frame.serverframe & UPDATE_MASK] = frame;
           const ents = new Map();
           for (let k = 0; k < frame.num_entities; k++) { const s = parseEntities[(frame.parse_entities + k) & (MAX_PARSE_ENTITIES - 1)]; ents.set(s.number, s); }
-          cl.frames.push({ serverframe: frame.serverframe, deltaframe: frame.deltaframe, valid: frame.valid, ps: frame.ps, ents });
+          // CL_AddPacketEntities' model and skin for each: modelindex 255 a client's (skinnum & 0xff) clientinfo, the
+          // baseclientinfo's (male/grunt) where that client has none; any other its CS_MODELS string, nothing drawn if empty
+          const models = new Map();
+          for (const [num, s] of ents) {
+            if (!s.modelindex) continue;
+            if (s.modelindex === 255) {
+              const ci = cl.clientinfo[s.skinnum & 0xff];
+              if (!ci && !unnamed.has(s.skinnum & 0xff)) { unnamed.add(s.skinnum & 0xff); warn(`entity ${num} is client ${s.skinnum & 0xff}'s, which has no CS_PLAYERSKINS: drawn as male/grunt`); }
+              // (modelindex2 255: the weapon in its hand, cl_weaponmodels at skinnum's second byte, the first past
+              // MAX_CLIENTWEAPONMODELS or beyond the list, from the client's model's directory)
+              let w = null;
+              if (s.modelindex2 === 255) {
+                const list = ['weapon.md2', ...cl.configstrings.slice(CS_MODELS + 1, CS_MODELS + 256).filter((n) => n[0] === '#').map((n) => n.slice(1))];
+                let i = (s.skinnum >> 8) & 0xff;
+                if (i >= Math.min(MAX_CLIENTWEAPONMODELS, list.length)) { if (i) warn(`entity ${num}'s weapon ${i} is past the view weapons (${list.length}): weapon.md2`); i = 0; }
+                w = `players/${ci?.model ?? 'male'}/${list[i]}`;
+              }
+              models.set(num, { model: `players/${ci?.model ?? 'male'}/tris.md2`, skin: `players/${ci?.model ?? 'male'}/${ci?.skin ?? 'grunt'}.pcx`, client: s.skinnum & 0xff, weapon: w });
+            } else {
+              const name = cl.configstrings[CS_MODELS + s.modelindex];
+              if (!name && !unnamed.has(-s.modelindex)) { unnamed.add(-s.modelindex); warn(`entity ${num} is on model ${s.modelindex}, which has no configstring: not drawn`); }
+              if (name) models.set(num, { model: name, skin: null, client: -1 });
+            }
+          }
+          cl.frames.push({ serverframe: frame.serverframe, deltaframe: frame.deltaframe, valid: frame.valid, ps: frame.ps, ents, models });
           if (!frame.valid) warn(`frame ${frame.serverframe} is not valid: the client draws nothing of it`);
           break;
         }

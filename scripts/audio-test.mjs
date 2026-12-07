@@ -86,6 +86,8 @@ await audio.playEvents([ev(6, 7, 1, 'nope/missing.wav', 1, 1, 0, 0, 0)], L);
 check(started().length === before + 2 && (await audio.buffer('nope/missing.wav')) === null, 'a sound not in the pak is skipped');
 check(!pak.has('sound/player/female/jump1.wav') && (await audio.buffer('player/female/jump1.wav')) !== null && (await audio.buffer('player/female/jump1.wav')).length === (await audio.buffer('player/male/jump1.wav')).length,
   'a female client\'s sexed sound the pak lacks plays the male\'s (S_RegisterSexedSound\'s fallback)');
+check(!pak.has('players/cyborg/pain50_1.wav') && (await audio.buffer('player/cyborg/pain50_1.wav'))?.length === (await audio.buffer('player/male/pain50_1.wav'))?.length && (await audio.buffer('player/male/pain50_1.wav')) !== null,
+  'a cyborg client\'s sound (a recording\'s "*" sound by its model) plays the male\'s where the pak has no players/cyborg/ one');
 // play, stopsound and soundinfo (S_Play, S_StopAllSounds, S_SoundInfo_f): a sound at the ear, every one-shot and loop cut, the figures
 {
   const n0 = started().length;

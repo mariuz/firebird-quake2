@@ -1324,7 +1324,9 @@ async function startRecording(name, { server = false } = {}) {
   const gl = guest ? net.guest.clients : await gameClients();
   const clients = gl.length ? Array.from({ length: Math.max(...gl.map((c) => c.n)) }, (_, i) => gl.find((c) => c.n === i + 1) ?? {}) : null;
   const rec = new DemoRecorder({ clients, client: guest ? net.guest.client ?? 1 : 1, map: map.name, res, bsp: map.bsp, mapBytes: pak.get(`maps/${map.name}.bsp`), setup, playerEnt, brushNames,
-    levelname: guest ? setup.levelname ?? '' : await session.levelName(), fov: viewFov(), netname: settings.name || 'player', skin: settings.skin });
+    levelname: guest ? setup.levelname ?? '' : await session.levelName(), fov: viewFov(), netname: settings.name || 'player', skin: settings.skin,
+    // (a body a client left, on the player model: what noteStandIns found no monster, the host's monsters list on a guest)
+    isBody: (id) => (netGuest() ? !net.guest.standInMonsters?.has(Number(id)) : session.standInMonsters.get(Number(id)) === false) });
   recorder = { name, rec, server, pe: playerEnt };
   setStatus(`${server ? 'Server recording' : 'Recording'} to ${name}.dm2`);
   setTimeout(() => { if (/^(Server recording|Recording) to/.test(statusEl.textContent)) setStatus(''); }, 2500);
@@ -1343,10 +1345,12 @@ async function recordFrame(row, f) {
       r.rec.frame(row, f);
       return;
     }
-    if (r.server) { const ents = await session.levelEnts(r.pe); r.maxEnts = Math.max(r.maxEnts ?? 0, ents.length); f = { ...f, ents }; }   // (serverrecord: every entity in the level)
+    if (r.server) { const ents = await session.levelEnts(r.pe); await session.noteStandIns(ents); r.maxEnts = Math.max(r.maxEnts ?? 0, ents.length); f = { ...f, ents }; }   // (serverrecord: every entity in the level)
     if (!r.rec.due(row)) { r.rec.frame(row, f); return; }
     const brushes = (await db.query('SELECT e.id, e.x, e.y, e.z, e.pitch, e.yaw, e.roll, e.frame, e.effects FROM ents e WHERE e.mkind = \'B\'', [], { rowMode: 'array' })).rows;
-    if (recorder === r) r.rec.frame(row, f, { brushes });
+    // (each client's weapon and whether it is dead: the weapon in its hand, modelindex2)
+    const weapons = new Map((await db.query('SELECT p.ent_id, p.weapon, e.deadflag FROM player p JOIN ents e ON e.id = p.ent_id', [], { rowMode: 'array' })).rows.map(([id, w, d]) => [id, [w, d > 0]]));
+    if (recorder === r) r.rec.frame(row, f, { brushes, weapons });
   } catch (err) { console.error(err); setStatus(`Recording failed: ${err.message}`, true); recorder = null; }
 }
 /** CL_Stop_f: the file downloads as <name>.dm2 and stays in the Demo select for this session. */

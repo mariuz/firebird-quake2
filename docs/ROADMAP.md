@@ -1977,14 +1977,71 @@ This ends the fiftieth list.
 
 The fifty-first list: the other clients as Quake 2 drew them. In the order they are to be taken.
 
-- **A client's entity on modelindex 255**: Quake 2's game gave every client's entity `s.modelindex = 255`, and the
-  client draws an entity on 255 with the model and skin of its `CS_PLAYERSKINS` entry (`skinnum & 0xff` the client);
-  the recordings here write the other clients on `players/male/tris.md2`'s own index, so Quake 2 draws them with the
-  model's skin list, not their configstring's, and the names and skins the last two lists wrote go unused. The
-  recorder would write a client's entity (the ids it knows as clients) on 255, and `DemoPlayer` would draw 255 from
-  the entity's clientinfo (`players/<model>/tris.md2`, onto the placeholder row and its stand-in here);
-  `cl-read.mjs` would resolve 255 as `CL_AddPacketEntities` does, and `test:record` would hold the coop recordings to
-  it.
+- **A client's entity on modelindex 255**: done. The recorder writes every client's entity (its own and the ids it knows
+  as clients) on modelindex 255 with skinnum the client number less one, as `PutClientInServer` set them, so Quake 2
+  draws each from its `CS_PLAYERSKINS` model and skin, and its own model indices stop at 254 (255 is never a model's
+  configstring). `DemoPlayer.clientModel` draws 255 from the client's configstring as the frames reach it
+  (`players/<model>/tris.md2`, the male's where the page lacks the model, as `CL_LoadClientinfo` fell back: the player
+  model's row and its stand-in here), its skin the client number as the game's row had it. `cl-read.mjs` resolves each
+  frame's models as `CL_AddPacketEntities` did (255 from the clientinfo, the baseclientinfo's male/grunt for a client
+  without one, warned of; a model index with no configstring warned of, not drawn). `test:record` holds a guest's coop
+  recording to it (the host's entity drawn in Quake 2 as female/athena, a body on the player model's own index) and a
+  coop recording a third client joins (drawn as its configstring says from the frame it comes), the clients' entities
+  and only theirs on 255, and the indices stopping at 254.
+
+This ends the fifty-first list.
+
+The fifty-second list: what Quake 2 drew on a client's entity besides the body. In the order they are to be taken.
+
+- **The bodies a client leaves**: done. `respawn`'s `CopyToBodyQue` copies the client's skin onto the body as it copied
+  the whole entity state (`body->s = ent->s`), so a body keeps its client's number: the stand-in draws it in that
+  client's uniform, and `test:coop` holds the second client's body to skin 1. The recorder takes `isBody` (main.js: an
+  entity on the player model that `noteStandIns` found no monster, the host's monsters list on a guest; a server
+  recording notes the level's entities too) and writes a body on 255 with its skinnum, so Quake 2 draws it with its
+  client's model and skin; the actor, on the same model, keeps the model's own index. `test:record` holds a guest's
+  coop recording to it (the host's body drawn as female/athena in Quake 2, the actor by its index).
+- **The weapon in another client's hand**: done. The recorder names the view weapons after the inline models
+  (`SP_worldspawn`'s `#w_blaster.md2` to `#w_bfg.md2`, which the client lists after `weapon.md2`) and writes every
+  client's entity with `modelindex2` 255 and skinnum's second byte its weapmodel (`ChangeWeapon`: WEAP_BLASTER 1 to
+  WEAP_BFG 11, the WP_ bits' order, `weapModel`), none once it is dead (`player_die`); the host reads each client's
+  weapon and deadflag from its player rows on a frame it writes, and a guest's recording, without them, gives the
+  client's `weapon.md2`. `cl-read.mjs` resolves the weapon as `CL_AddPacketEntities` did (`cl_weaponmodels` at the
+  second byte from the client's model's directory) and `DemoPlayer.clientWeapon` draws it on the client's frame and
+  place when the page has the model (the model's directory, its `weapon.md2`, then the male's); the demo pak has no
+  player models, so the painter draws none. Writing them found the precache stufftext written past `room()`: with the
+  view weapons the configstrings' block came to 1410 bytes, over `MAX_MSGLEN`, and Quake 2's client stopped at it; it
+  goes through `room()` now. `test:record` holds a coop recording to the second client's machinegun, the third's
+  railgun until it dies and none after, Quake 2's `players/cyborg/w_machinegun.md2`, and a page with the weapon
+  drawing it in the hand.
+
+This ends the fifty-second list.
+
+The fifty-third list: what Quake 2 heard from a client. In the order they are to be taken.
+
+- **A client's sounds by its model**: done. The recorder writes a client's own sounds (the game's `player/male/` or
+  `player/female/` by the gender userinfo: the pains, deaths, jump and gurgles) as Quake's `*` names, `*pain50_1.wav`,
+  which Quake 2's client resolves by the sounding entity's `CS_PLAYERSKINS` model (`S_RegisterSexedSound`:
+  `#players/<model>/<name>`, the male's where that file is missing); an entity that is no client (the actor) keeps the
+  name as it is. `cl-read.mjs` resolves each `*` sound as the client did and warns of one on an entity that is no
+  client's. `DemoPlayer.soundRows` plays a `*` sound and a fall's entity event by the entity's client's model
+  (`sexedSound`: `player/<model>/<name>`), and the page's audio looks for a model's sound where the full game kept it
+  (`players/<model>/<name>`) before the male's, which is all the demo pak has. `test:record` holds a coop recording to it
+  (Quake 2 playing the host's jump as the male's, the cyborg's pain from `players/cyborg`, the female's death from
+  `players/female`, the actor's as named; the same here, a fall too), and `test:audio` a cyborg's sound to the male's.
+
+This ends the fifty-third list.
+
+The fifty-fourth list: a client's shots and steps as Quake 2 sent them. In the order they are to be taken.
+
+- **A client's shots as muzzle flashes**: Quake 2's game announced a client's shot with `svc_muzzleflash` (the entity
+  and `MZ_BLASTER`, `MZ_SHOTGUN`, ..., `MZ_SILENCED` added), from which the client played the weapon's sound and lit
+  the muzzle (`CL_ParseMuzzleFlash`). The recordings write a shot as its sound and the port's light, so Quake 2 plays
+  the sound but lights nothing, and a silenced shot is as loud. The recorder would write a client's shots as muzzle
+  flashes; `parseDemo` reads them already, and `test:record` would hold every weapon's flash to its MZ_ number.
+- **A client's steps and landings as entity events**: the game set `s.event` on a client's entity for a footstep, a
+  landing, a fall and a teleport (`EV_FOOTSTEP` to `EV_PLAYER_TELEPORT`), which the client played (`CL_EntityEvent`,
+  `cl_footsteps`). The recordings write them as sounds; the recorder would write them as the entity's event, which
+  `DemoPlayer` plays already.
 
 ## Playing the demo
 

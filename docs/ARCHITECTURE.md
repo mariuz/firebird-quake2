@@ -1057,7 +1057,20 @@ configstring then (`DemoRecorder.clientinfo`, which raises maxclients to it). Th
 client's number, name, skin and entity id, with the guest's own number, as the server gave every client the `CS_PLAYERSKINS` configstrings; at each map,
 at a join and at every userinfo change, `clientsChanged`), so a joined page's recording names them as well and is its own client's: playernum its number
 less one. In a recording of several clients each client's entity is numbered as its client (Quake 2's edicts 1 to maxclients: the view's playernum + 1,
-another client's by its entity id), the rest from five on. The name is the obituaries'
+another client's by its entity id), the rest from five on. Every client's entity is on modelindex 255 with skinnum its client number
+less one (`PutClientInServer`), which Quake 2's client draws with the model and skin of that client's `CS_PLAYERSKINS` entry
+(`CL_AddPacketEntities`; male/grunt for a client without one), so the names and skins written there are what it draws; the
+recorder's own model indices stop at 254 for it. `DemoPlayer` draws 255 the same way (`clientModel`, following the configstrings
+as the frames reach them): `players/<model>/tris.md2`, or the male's where the page has no such model (`CL_LoadClientinfo`'s
+fallback), which here is the player model's row without a mesh and its stand-in, the skin the client number as the game's own row
+had it. A body a client left keeps its client's skin (`CopyToBodyQue` copied the state) and is written on 255 the same
+way (`isBody`: an entity on the player model that is no monster); the actor on that model keeps the model's own index.
+The weapon in a client's hand is `modelindex2` 255 with skinnum's second byte its weapmodel (`ChangeWeapon`, `weapModel`;
+none once dead), picking among the view weapons the recorder names after the inline models (`#w_blaster.md2` to
+`#w_bfg.md2`, after `weapon.md2` in the client's list); `DemoPlayer.clientWeapon` draws it when the page has the model,
+which the demo pak never does. A client's own sounds (the game's `player/male/` or `player/female/` by gender) are written
+as Quake's `*` names, which Quake 2's client plays by the sounding entity's `CS_PLAYERSKINS` model (`S_RegisterSexedSound`)
+and `DemoPlayer.sexedSound` the same, the page's audio falling back to the male's. The name is the obituaries'
 (`client_obituary`) and the score board's (`Q2_TIC`'s `netname`, "player N" without one); the hand turns the
 muzzle (`muzzle`, `P_ProjectSource`: the right distance negated for a left-hander, zero for a centre-hander)
 and the gun drawn (`drawAlias`'s `mirror` for hand 1, as ref_soft negated `aliasxscale` for `RF_WEAPONMODEL`;
