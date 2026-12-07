@@ -18,6 +18,7 @@ const MAX_CONFIGSTRINGS = 2080;
 const UPDATE_BACKUP = 16, UPDATE_MASK = UPDATE_BACKUP - 1;
 const MAX_PARSE_ENTITIES = 1024;
 const NUMVERTEXNORMALS = 162;
+const MAX_CLIENTWEAPONMODELS = 20;
 const CS_STATUSBAR = 5, CS_AIRACCEL = 29, CS_MODELS = 32, CS_SOUNDS = 288, CS_PLAYERSKINS = 1312;
 
 // svc_ops_e
@@ -311,7 +312,16 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
             if (s.modelindex === 255) {
               const ci = cl.clientinfo[s.skinnum & 0xff];
               if (!ci && !unnamed.has(s.skinnum & 0xff)) { unnamed.add(s.skinnum & 0xff); warn(`entity ${num} is client ${s.skinnum & 0xff}'s, which has no CS_PLAYERSKINS: drawn as male/grunt`); }
-              models.set(num, { model: `players/${ci?.model ?? 'male'}/tris.md2`, skin: `players/${ci?.model ?? 'male'}/${ci?.skin ?? 'grunt'}.pcx`, client: s.skinnum & 0xff });
+              // (modelindex2 255: the weapon in its hand, cl_weaponmodels at skinnum's second byte, the first past
+              // MAX_CLIENTWEAPONMODELS or beyond the list, from the client's model's directory)
+              let w = null;
+              if (s.modelindex2 === 255) {
+                const list = ['weapon.md2', ...cl.configstrings.slice(CS_MODELS + 1, CS_MODELS + 256).filter((n) => n[0] === '#').map((n) => n.slice(1))];
+                let i = (s.skinnum >> 8) & 0xff;
+                if (i >= Math.min(MAX_CLIENTWEAPONMODELS, list.length)) { if (i) warn(`entity ${num}'s weapon ${i} is past the view weapons (${list.length}): weapon.md2`); i = 0; }
+                w = `players/${ci?.model ?? 'male'}/${list[i]}`;
+              }
+              models.set(num, { model: `players/${ci?.model ?? 'male'}/tris.md2`, skin: `players/${ci?.model ?? 'male'}/${ci?.skin ?? 'grunt'}.pcx`, client: s.skinnum & 0xff, weapon: w });
             } else {
               const name = cl.configstrings[CS_MODELS + s.modelindex];
               if (!name && !unnamed.has(-s.modelindex)) { unnamed.add(-s.modelindex); warn(`entity ${num} is on model ${s.modelindex}, which has no configstring: not drawn`); }

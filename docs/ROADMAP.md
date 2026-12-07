@@ -1993,14 +1993,37 @@ This ends the fifty-first list.
 
 The fifty-second list: what Quake 2 drew on a client's entity besides the body. In the order they are to be taken.
 
-- **The bodies a client leaves**: `CopyToBodyQue` copied the client's whole entity state onto a body-queue entity, so a
-  corpse kept modelindex 255 and its client's skinnum and was drawn with that client's model and skin. A body here is
-  recorded on the player model's own index; the recorder would know a body's client (the game's `bodyque` row would
-  carry it) and write it on 255 like the client, and `test:record` would follow a coop death and respawn.
-- **The weapon in another client's hand**: `PutClientInServer` set `s.modelindex2 = 255`, which the client draws as the
-  clientinfo's weapon model (`players/<model>/weapon.md2`, or with view weapons the `#w_*.md2` model named by skinnum's
-  second byte, `ShowGun`). The recordings send no `modelindex2`; the recorder would write 255 and the weapon's byte, and
-  `DemoPlayer` and the painter would draw the weapon on the stand-in when a pak has one.
+- **The bodies a client leaves**: done. `respawn`'s `CopyToBodyQue` copies the client's skin onto the body as it copied
+  the whole entity state (`body->s = ent->s`), so a body keeps its client's number: the stand-in draws it in that
+  client's uniform, and `test:coop` holds the second client's body to skin 1. The recorder takes `isBody` (main.js: an
+  entity on the player model that `noteStandIns` found no monster, the host's monsters list on a guest; a server
+  recording notes the level's entities too) and writes a body on 255 with its skinnum, so Quake 2 draws it with its
+  client's model and skin; the actor, on the same model, keeps the model's own index. `test:record` holds a guest's
+  coop recording to it (the host's body drawn as female/athena in Quake 2, the actor by its index).
+- **The weapon in another client's hand**: done. The recorder names the view weapons after the inline models
+  (`SP_worldspawn`'s `#w_blaster.md2` to `#w_bfg.md2`, which the client lists after `weapon.md2`) and writes every
+  client's entity with `modelindex2` 255 and skinnum's second byte its weapmodel (`ChangeWeapon`: WEAP_BLASTER 1 to
+  WEAP_BFG 11, the WP_ bits' order, `weapModel`), none once it is dead (`player_die`); the host reads each client's
+  weapon and deadflag from its player rows on a frame it writes, and a guest's recording, without them, gives the
+  client's `weapon.md2`. `cl-read.mjs` resolves the weapon as `CL_AddPacketEntities` did (`cl_weaponmodels` at the
+  second byte from the client's model's directory) and `DemoPlayer.clientWeapon` draws it on the client's frame and
+  place when the page has the model (the model's directory, its `weapon.md2`, then the male's); the demo pak has no
+  player models, so the painter draws none. Writing them found the precache stufftext written past `room()`: with the
+  view weapons the configstrings' block came to 1410 bytes, over `MAX_MSGLEN`, and Quake 2's client stopped at it; it
+  goes through `room()` now. `test:record` holds a coop recording to the second client's machinegun, the third's
+  railgun until it dies and none after, Quake 2's `players/cyborg/w_machinegun.md2`, and a page with the weapon
+  drawing it in the hand.
+
+This ends the fifty-second list.
+
+The fifty-third list: what Quake 2 heard from a client. In the order they are to be taken.
+
+- **A client's sounds by its model**: the game named a client's own sounds with a `*` (`*pain50_1.wav`, `*death1.wav`,
+  `*jump1.wav`, `*fall1.wav`, `*gurp1.wav`), which the client resolves by the sounding entity's clientinfo model
+  (`S_RegisterSexedSound`: `player/<model>/<name>`, the male's where the model has none). The recordings write them as
+  `player/male/...`, so a female client sounds male in Quake 2. The recorder would write a client's sounds as `*`
+  names, `DemoPlayer` would resolve them by the entity's client (as `parseDemo` gives every `*` the male's now), and
+  `cl-read.mjs` and `test:record` would hold a coop recording's sounds to each client's model.
 
 ## Playing the demo
 

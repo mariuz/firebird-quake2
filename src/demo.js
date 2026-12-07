@@ -292,9 +292,26 @@ export class DemoPlayer {
     const s = this.skinsAt[skin & 0xff] ?? '';
     const rest = s.slice(s.indexOf('\\') + 1);
     const m = /^([^/\\]+)[/\\]/.exec(rest)?.[1];
-    const name = m && s.includes('\\') ? `players/${m}/tris.md2` : 'players/male/tris.md2';
+    const dir = m && s.includes('\\') ? m : 'male';
+    const name = `players/${dir}/tris.md2`;
     const mid = this.modelId(name);
-    return mid ? { name, mid } : { name: 'players/male/tris.md2', mid: this.modelId('players/male/tris.md2') };
+    return mid ? { name, mid, dir } : { name: 'players/male/tris.md2', mid: this.modelId('players/male/tris.md2'), dir: 'male' };
+  }
+
+  /**
+   * The weapon in a client's hand (modelindex2 255): cl_weaponmodels (weapon.md2, then the "#" models in CS_MODELS
+   * order) at skinnum's second byte (the first past MAX_CLIENTWEAPONMODELS), from the client's model's directory, else
+   * its weapon.md2, else the male's (CL_LoadClientinfo, CL_AddPacketEntities). Null when the page has none of them.
+   */
+  clientWeapon(skin, dir) {
+    this.weaponModels ??= ['weapon.md2', ...this.demo.models.filter((n) => n && n[0] === '#').map((n) => n.slice(1))];
+    let i = (skin >> 8) & 0xff;
+    if (i >= Math.min(20, this.weaponModels.length)) i = 0;
+    for (const name of [`players/${dir}/${this.weaponModels[i]}`, `players/${dir}/weapon.md2`, `players/male/${this.weaponModels[i]}`, 'players/male/weapon.md2']) {
+      const mid = this.modelId(name);
+      if (mid) return { name, mid };
+    }
+    return null;
   }
 
   /** The frame index at `t` and the fraction toward the next. */
@@ -374,6 +391,9 @@ export class DemoPlayer {
       // and FrameLerp lay a row out: the frame the newer server frame's, blended from the older's by what is left of the way
       const fr = n ? n.frame : s.frame;
       ents.push([num, mid, fr, client ? s.skin & 0xff : s.skin, o[0], o[1], o[2], a[0], a[1], a[2], s.effects, s.renderfx & 32 ? 1 : 0, kind, s.renderfx, s.frame, fr !== s.frame ? 1 - frac : 0]);
+      // (the weapon in a client's hand, on the body's frame and place, never a custom skin: drawn when the page has it)
+      const gun = client && s.modelindex2 === CLIENT_MODEL ? this.clientWeapon(s.skin, client.dir) : null;
+      if (gun) ents.push([num, gun.mid, fr, 0, o[0], o[1], o[2], a[0], a[1], a[2], s.effects, s.renderfx & 32 ? 1 : 0, 'M', s.renderfx, s.frame, fr !== s.frame ? 1 - frac : 0]);
     }
     const lights = new Float32Array(64);
     for (let k = 0; k < 64; k++) { const p = this.lightsAt[k]; if (p) lights[k] = (p.charCodeAt(Math.floor(t * 10) % p.length) - 97) / 12.5; }

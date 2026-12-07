@@ -3157,16 +3157,17 @@ AS
 DECLARE pid SMALLINT; DECLARE body INTEGER; DECLARE spawnpoint VARCHAR(40); DECLARE hp INTEGER; DECLARE mhp INTEGER;
 DECLARE x DOUBLE PRECISION; DECLARE y DOUBLE PRECISION; DECLARE z DOUBLE PRECISION; DECLARE yaw DOUBLE PRECISION;
 DECLARE mid INTEGER; DECLARE mk CHAR(1); DECLARE mrad DOUBLE PRECISION; DECLARE fr INTEGER; DECLARE mnz DOUBLE PRECISION; DECLARE mxz DOUBLE PRECISION;
-DECLARE vx DOUBLE PRECISION; DECLARE vy DOUBLE PRECISION; DECLARE vz DOUBLE PRECISION; DECLARE dm SMALLINT;
+DECLARE vx DOUBLE PRECISION; DECLARE vy DOUBLE PRECISION; DECLARE vz DOUBLE PRECISION; DECLARE dm SMALLINT; DECLARE sk INTEGER;
 BEGIN
   SELECT p.id FROM player p WHERE p.ent_id = :pe INTO pid;
   IF (pid IS NULL) THEN EXIT;
   SELECT g.deathmatch FROM game g WHERE g.id = 1 INTO dm;
-  -- CopyToBodyQue: the corpse as it lies, a toss that shots clip against, and body_die's gibs if hurt enough
-  SELECT e.x, e.y, e.z, e.yaw, e.model_id, e.mkind, e.mradius, e.frame, e.minz, e.maxz, e.vx, e.vy, e.vz FROM ents e WHERE e.id = :pe
-    INTO x, y, z, yaw, mid, mk, mrad, fr, mnz, mxz, vx, vy, vz;
+  -- CopyToBodyQue: the corpse as it lies, a toss that shots clip against, and body_die's gibs if hurt enough; its
+  -- state the client's (body->s = ent->s), the skin its client's number, so it is drawn with that client's skin
+  SELECT e.x, e.y, e.z, e.yaw, e.model_id, e.mkind, e.mradius, e.frame, e.minz, e.maxz, e.vx, e.vy, e.vz, e.skin FROM ents e WHERE e.id = :pe
+    INTO x, y, z, yaw, mid, mk, mrad, fr, mnz, mxz, vx, vy, vz, sk;
   EXECUTE PROCEDURE spawn_ent('bodyque', x, y, z) RETURNING_VALUES body;
-  UPDATE ents b SET b.yaw = :yaw, b.model_id = :mid, b.mkind = :mk, b.mradius = :mrad, b.frame = :fr, b.minx = -16, b.miny = -16, b.minz = :mnz, b.maxx = 16, b.maxy = 16, b.maxz = :mxz,
+  UPDATE ents b SET b.yaw = :yaw, b.model_id = :mid, b.skin = :sk, b.mkind = :mk, b.mradius = :mrad, b.frame = :fr, b.minx = -16, b.miny = -16, b.minz = :mnz, b.maxx = 16, b.maxy = 16, b.maxz = :mxz,
          b.vx = :vx, b.vy = :vy, b.vz = :vz, b.solid = 2, b.movetype = 6, b.clipmask = 3, b.takedamage = 2, b.health = 0, b.mass = 200, b.deadflag = 1,
          b.think = 'remove', b.nextthink = now_() + 30 WHERE b.id = :body;
   EXECUTE PROCEDURE link_ent(body);

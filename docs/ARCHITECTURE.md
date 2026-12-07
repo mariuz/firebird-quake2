@@ -1063,7 +1063,12 @@ less one (`PutClientInServer`), which Quake 2's client draws with the model and 
 recorder's own model indices stop at 254 for it. `DemoPlayer` draws 255 the same way (`clientModel`, following the configstrings
 as the frames reach them): `players/<model>/tris.md2`, or the male's where the page has no such model (`CL_LoadClientinfo`'s
 fallback), which here is the player model's row without a mesh and its stand-in, the skin the client number as the game's own row
-had it. A body on the player model, no client's, keeps the model's own index. The name is the obituaries'
+had it. A body a client left keeps its client's skin (`CopyToBodyQue` copied the state) and is written on 255 the same
+way (`isBody`: an entity on the player model that is no monster); the actor on that model keeps the model's own index.
+The weapon in a client's hand is `modelindex2` 255 with skinnum's second byte its weapmodel (`ChangeWeapon`, `weapModel`;
+none once dead), picking among the view weapons the recorder names after the inline models (`#w_blaster.md2` to
+`#w_bfg.md2`, after `weapon.md2` in the client's list); `DemoPlayer.clientWeapon` draws it when the page has the model,
+which the demo pak never does. The name is the obituaries'
 (`client_obituary`) and the score board's (`Q2_TIC`'s `netname`, "player N" without one); the hand turns the
 muzzle (`muzzle`, `P_ProjectSource`: the right distance negated for a left-hander, zero for a centre-hander)
 and the gun drawn (`drawAlias`'s `mirror` for hand 1, as ref_soft negated `aliasxscale` for `RF_WEAPONMODEL`;
