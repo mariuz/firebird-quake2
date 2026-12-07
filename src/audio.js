@@ -91,8 +91,10 @@ export class Q2Audio {
     const p = (async () => {
       if (!this.pak) return null;
       let file = 'sound/' + name;
-      // (S_RegisterSexedSound: a female client's sound a pak lacks, the demo's has none, plays the male's)
-      if (!this.pak.has(file) && name.startsWith('player/female/')) file = 'sound/player/male/' + name.slice('player/female/'.length);
+      // (S_RegisterSexedSound: a client's sound by its model, players/<model>/<name> as the full game kept them, the male's
+      // where the pak has none: a female's or a cyborg's in the demo pak, which has the male's alone)
+      const sx = /^player\/([^/]+)\/(.+)$/.exec(name);
+      if (!this.pak.has(file) && sx && sx[1] !== 'male') file = this.pak.has(`players/${sx[1]}/${sx[2]}`) ? `players/${sx[1]}/${sx[2]}` : `sound/player/male/${sx[2]}`;
       if (!this.pak.has(file)) {
         // (a joined page's sound the pak lacks, asked of the host: once it is in, the next play decodes it)
         this.onMissing?.(file)?.then((ok) => { if (ok && this.buffers.get(name) === p) this.buffers.delete(name); });

@@ -89,7 +89,7 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const cl = { error: null, warnings: [], protocol: 0, servercount: 0, attractloop: 0, gamedir: '', playernum: 0, levelname: '',
-    configstrings: new Array(MAX_CONFIGSTRINGS).fill(''), clientinfo: [], baselines: new Map(), frames: [], sounds: 0, tents: 0, blocks: 0, ended: false };
+    configstrings: new Array(MAX_CONFIGSTRINGS).fill(''), clientinfo: [], baselines: new Map(), frames: [], sounds: 0, sexed: [], tents: 0, blocks: 0, ended: false };
   const warn = (s) => cl.warnings.push(`block ${cl.blocks}: ${s}`);
   let serverdata = false;
   const frames = new Array(UPDATE_BACKUP).fill(null).map(() => ({ valid: false, serverframe: 0, parse_entities: 0, num_entities: 0, ps: nullPs() }));
@@ -253,9 +253,19 @@ export function clRead(buffer, { protocol = PROTOCOL_VERSION } = {}) {
           if (flags & SND_VOLUME) m.ReadByte();
           if (flags & SND_ATTENUATION) m.ReadByte();
           if (flags & SND_OFFSET) m.ReadByte();
-          if (flags & SND_ENT) { const channel = m.ReadShort(); const ent = channel >> 3; if (ent > MAX_EDICTS) throw new ClientError(`CL_ParseStartSoundPacket: ent = ${ent}`); }
+          let ent = 0;
+          if (flags & SND_ENT) { const channel = m.ReadShort(); ent = channel >> 3; if (ent > MAX_EDICTS) throw new ClientError(`CL_ParseStartSoundPacket: ent = ${ent}`); }
           if (flags & SND_POS) m.ReadPos();
-          if (!cl.configstrings[CS_SOUNDS + num]) warn(`sound ${num} has no configstring (the client drops it)`);
+          const name = cl.configstrings[CS_SOUNDS + num];
+          if (!name) warn(`sound ${num} has no configstring (the client drops it)`);
+          // (S_StartSound: a "*" sound by the entity's client, S_RegisterSexedSound: CS_PLAYERSKINS + number - 1's model,
+          // #players/<model>/<name>, the male's player/male/<name> where that file is missing)
+          if (name && name[0] === '*') {
+            if (ent < 1 || ent > MAX_CLIENTS) warn(`sound ${name} on entity ${ent}, no client's: the client reads another configstring for its model`);
+            const ci = ent >= 1 && ent <= MAX_CLIENTS ? cl.configstrings[CS_PLAYERSKINS + ent - 1] : '';
+            const model = ci.includes('\\') ? ci.slice(ci.indexOf('\\') + 1).split(/[/\\]/)[0] : '';
+            cl.sexed.push({ ent, sound: name, file: `players/${model || 'male'}/${name.slice(1)}` });
+          }
           cl.sounds++;
           break;
         }

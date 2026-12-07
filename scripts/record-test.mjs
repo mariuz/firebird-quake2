@@ -429,6 +429,13 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     const f = await session.frame();
     f.ents.push([hostEnt, pm, 0, 1, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
     if (i >= 4) f.ents.push([hostEnt + 1, pm, 0, 2, row.PX + 96, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
+    // (the clients' own sounds as the game names them by gender, and the actor's, no client's, on the same names)
+    if (i === 5) {
+      f.sounds.push([9001, 0, playerEnt, 2, 'player/male/jump1.wav', 1, 1, row.PX, row.PY, row.PZ]);
+      f.sounds.push([9002, 0, hostEnt, 2, 'player/male/pain50_1.wav', 1, 1, row.PX + 64, row.PY, row.PZ]);
+      f.sounds.push([9003, 0, hostEnt + 1, 2, 'player/female/death2.wav', 1, 1, row.PX + 96, row.PY, row.PZ]);
+      f.sounds.push([9004, 0, hostEnt + 40, 2, 'player/male/pain100_1.wav', 1, 1, row.PX, row.PY + 64, row.PZ]);
+    }
     rec6.frame(row, f, { weapons: new Map([[hostEnt, [8, false]], [hostEnt + 1, [512, i >= 6]]]) });
   }
   const b6 = rec6.finish();
@@ -453,6 +460,21 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     `the view weapons are named (${hashes[0]} to ${hashes.at(-1)}), the second client's machinegun in its hand (${sec?.skin >> 8}), the third's railgun (${thirdBefore?.skin >> 8}) until it died (modelindex2 ${third?.modelindex2})`);
   check(fl.models.get(2)?.weapon === 'players/cyborg/w_machinegun.md2' && fl.models.get(3)?.weapon === null && cl6.frames.some((fr) => fr.models.get(3)?.weapon === 'players/female/w_railgun.md2'),
     `Quake 2's client draws the weapons from the clients' directories: ${fl.models.get(2)?.weapon}, ${cl6.frames.find((fr) => fr.models.get(3)?.weapon)?.models.get(3).weapon}`);
+  // the sounds: a client's own as "*" names, which Quake 2's client resolves by the entity's model (S_RegisterSexedSound:
+  // the host's jump the male's, the cyborg's pain from players/cyborg, the female's death from players/female), the
+  // actor's kept as named; played back here by the client's model too, the page's audio falling back to the male's
+  const snd = (nm) => d6.configstrings.slice(CS.SOUNDS, CS.SOUNDS + 256).includes(nm);
+  const sx = (ent) => cl6.sexed.find((e) => e.ent === ent)?.file;
+  check(snd('*jump1.wav') && snd('*pain50_1.wav') && snd('*death2.wav') && snd('player/male/pain100_1.wav') && !snd('player/male/jump1.wav')
+    && sx(1) === 'players/male/jump1.wav' && sx(2) === 'players/cyborg/pain50_1.wav' && sx(3) === 'players/female/death2.wav' && cl6.sexed.length === 3,
+    `a client's own sounds are "*" names, the actor's as named; Quake 2's client plays ${cl6.sexed.map((e) => `${e.ent}: ${e.file}`).join(', ')}`);
+  const p6s = new DemoPlayer(d6, { modelId: (nm) => demoModelId(res, nm) });
+  const evs = { sounds: [], fx: [], prints: [], centerprints: [], flashes: [], configs: [], entityEvents: [] };
+  for (const fr of d6.frames) { p6s.at(fr.time); evs.sounds.push(...fr.sounds); }
+  const rows6 = p6s.soundRows(evs, d6.frames.at(-1), p6s.at(d6.frames.at(-1).time).view, () => 0).rows.map((r) => r[4]);
+  const fall = p6s.soundRows({ ...evs, sounds: [], entityEvents: [{ ent: 3, event: 4, state: d6.frames.at(-1).ents.get(3) }] }, d6.frames.at(-1), p6s.at(d6.frames.at(-1).time).view, () => 0).rows[0]?.[4];
+  check(['player/male/jump1.wav', 'player/cyborg/pain50_1.wav', 'player/female/death2.wav', 'player/male/pain100_1.wav'].every((nm) => rows6.includes(nm)) && fall === 'player/female/fall2.wav',
+    `played back here by each client's model (${rows6.filter((nm) => /^player\/(male|cyborg|female)\/(jump|pain|death)/.test(nm)).join(', ')}), the third's fall too (${fall})`);
   const gunId = 9999;
   const p6g = new DemoPlayer(d6, { modelId: (nm) => (nm === 'players/male/w_machinegun.md2' ? gunId : demoModelId(res, nm)) });
   const stg = p6g.at(d6.frames.at(-1).time);

@@ -253,7 +253,8 @@ export function parseDemo(buffer) {
   const t0 = demo.frames[0]?.serverframe ?? 0;
   for (const f of demo.frames) f.time = (f.serverframe - t0) * 0.1;
   demo.models = demo.configstrings.slice(CS.MODELS, CS.MODELS + 256);
-  // the player's sexed sounds (*death1.wav: S_RegisterSexedSound) are the male's, as the game here plays them
+  // the player's sexed sounds (*death1.wav: S_RegisterSexedSound) are the male's in this list; DemoPlayer.soundRows
+  // plays each by the sounding entity's client's model (sexedSound)
   demo.sounds = demo.configstrings.slice(CS.SOUNDS, CS.SOUNDS + 256).map((s) => (s[0] === '*' ? `player/male/${s.slice(1)}` : s));
   demo.images = demo.configstrings.slice(CS.IMAGES, CS.IMAGES + 256);
   demo.lights = demo.configstrings.slice(CS.LIGHTS, CS.LIGHTS + 256);
@@ -288,11 +289,24 @@ export class DemoPlayer {
    * players/<model>/tris.md2, or the male's where the page has no such model (CL_LoadClientinfo's fallback), or where
    * the client has no configstring (baseclientinfo).
    */
-  clientModel(skin) {
-    const s = this.skinsAt[skin & 0xff] ?? '';
+  /** A client's model's directory from its CS_PLAYERSKINS (name\\model/skin): male without one. */
+  clientDir(client) {
+    const s = this.skinsAt[client & 0xff] ?? '';
     const rest = s.slice(s.indexOf('\\') + 1);
     const m = /^([^/\\]+)[/\\]/.exec(rest)?.[1];
-    const dir = m && s.includes('\\') ? m : 'male';
+    return m && s.includes('\\') ? m : 'male';
+  }
+
+  /**
+   * S_RegisterSexedSound: a "*" sound by the sounding entity's client (its number less one) and that client's model,
+   * player/<model>/<name> here (the page's audio falls back to the male's where the pak has no such sound).
+   */
+  sexedSound(ent, base) {
+    return `player/${ent >= 1 && ent <= 256 ? this.clientDir(ent - 1) : 'male'}/${base}`;
+  }
+
+  clientModel(skin) {
+    const dir = this.clientDir(skin);
     const name = `players/${dir}/tris.md2`;
     const mid = this.modelId(name);
     return mid ? { name, mid, dir } : { name: 'players/male/tris.md2', mid: this.modelId('players/male/tris.md2'), dir: 'male' };
@@ -414,7 +428,8 @@ export class DemoPlayer {
       const s = frame.ents.get(ent); return s ? this.soundOrigin(s) : [view.x, view.y, view.z];
     };
     for (const s of events.sounds) {
-      const name = this.demo.sounds[s.num];
+      const raw = this.demo.configstrings[CS.SOUNDS + s.num] ?? '';
+      const name = raw[0] === '*' ? this.sexedSound(s.ent ?? self, raw.slice(1)) : this.demo.sounds[s.num];
       if (!name) continue;
       const p = s.pos ?? where(s.ent ?? this.demo.playernum + 1);
       rows.push([s.id, 0, s.ent, s.chan, name, s.vol, s.attn, p[0], p[1], p[2]]);
@@ -431,7 +446,7 @@ export class DemoPlayer {
     // landing (3, player/land1.wav), a fall (4, *fall2.wav, the male's here) and a far one (5, *fall1.wav), a teleport (6, misc/tele1.wav)
     for (const e of events.entityEvents ?? []) {
       const name = e.event === 1 ? 'items/respawn1.wav' : e.event === 2 ? (footsteps ? `player/step${1 + Math.floor(random() * 4)}.wav` : null)
-        : e.event === 3 ? 'player/land1.wav' : e.event === 4 ? 'player/male/fall2.wav' : e.event === 5 ? 'player/male/fall1.wav' : e.event === 6 ? 'misc/tele1.wav' : null;
+        : e.event === 3 ? 'player/land1.wav' : e.event === 4 ? this.sexedSound(e.ent, 'fall2.wav') : e.event === 5 ? this.sexedSound(e.ent, 'fall1.wav') : e.event === 6 ? 'misc/tele1.wav' : null;
       if (!name) continue;
       const p = e.ent === self ? [view.x, view.y, view.z] : this.soundOrigin(e.state);
       const idle = e.event === 1 || e.event === 6;

@@ -520,9 +520,13 @@ export class DemoRecorder {
   /** The tic's sounds, temporary entities and prints as messages before the frame (SV_StartSound, gi.multicast, gi.cprintf). */
   events(row, f) {
     for (const s of f.sounds) {
-      const si = this.sound(s[4]);
-      if (!si) continue;
       const n = s[2] != null ? this.number(s[2]) : 0;
+      // (a client's own sounds by its model: the game named them "*pain50_1.wav", which the client resolves by the
+      // sounding entity's CS_PLAYERSKINS model, S_RegisterSexedSound; the game here names them player/male/ or
+      // player/female/ by the gender userinfo, and the actor's, no client's, stay as they are)
+      const sexed = n && (n === this.client || this.clientEnts.has(s[2])) ? /^player\/(?:male|female)\/(.+)$/.exec(s[4]) : null;
+      const si = this.sound(sexed ? `*${sexed[1]}` : s[4]);
+      if (!si) continue;
       const w = this.room(16);
       w.byte(SVC.sound).byte(SND.VOLUME | SND.ATTENUATION | SND.POS | SND.ENT).byte(si).byte(Math.round(Math.max(0, Math.min(1, s[5] ?? 1)) * 255)).byte(Math.round(Math.max(0, Math.min(3.98, s[6] ?? 1)) * 64));
       w.short((n << 3) | ((s[3] ?? 0) & 7)).pos([s[7], s[8], s[9]]);

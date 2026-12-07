@@ -2018,12 +2018,30 @@ This ends the fifty-second list.
 
 The fifty-third list: what Quake 2 heard from a client. In the order they are to be taken.
 
-- **A client's sounds by its model**: the game named a client's own sounds with a `*` (`*pain50_1.wav`, `*death1.wav`,
-  `*jump1.wav`, `*fall1.wav`, `*gurp1.wav`), which the client resolves by the sounding entity's clientinfo model
-  (`S_RegisterSexedSound`: `player/<model>/<name>`, the male's where the model has none). The recordings write them as
-  `player/male/...`, so a female client sounds male in Quake 2. The recorder would write a client's sounds as `*`
-  names, `DemoPlayer` would resolve them by the entity's client (as `parseDemo` gives every `*` the male's now), and
-  `cl-read.mjs` and `test:record` would hold a coop recording's sounds to each client's model.
+- **A client's sounds by its model**: done. The recorder writes a client's own sounds (the game's `player/male/` or
+  `player/female/` by the gender userinfo: the pains, deaths, jump and gurgles) as Quake's `*` names, `*pain50_1.wav`,
+  which Quake 2's client resolves by the sounding entity's `CS_PLAYERSKINS` model (`S_RegisterSexedSound`:
+  `#players/<model>/<name>`, the male's where that file is missing); an entity that is no client (the actor) keeps the
+  name as it is. `cl-read.mjs` resolves each `*` sound as the client did and warns of one on an entity that is no
+  client's. `DemoPlayer.soundRows` plays a `*` sound and a fall's entity event by the entity's client's model
+  (`sexedSound`: `player/<model>/<name>`), and the page's audio looks for a model's sound where the full game kept it
+  (`players/<model>/<name>`) before the male's, which is all the demo pak has. `test:record` holds a coop recording to it
+  (Quake 2 playing the host's jump as the male's, the cyborg's pain from `players/cyborg`, the female's death from
+  `players/female`, the actor's as named; the same here, a fall too), and `test:audio` a cyborg's sound to the male's.
+
+This ends the fifty-third list.
+
+The fifty-fourth list: a client's shots and steps as Quake 2 sent them. In the order they are to be taken.
+
+- **A client's shots as muzzle flashes**: Quake 2's game announced a client's shot with `svc_muzzleflash` (the entity
+  and `MZ_BLASTER`, `MZ_SHOTGUN`, ..., `MZ_SILENCED` added), from which the client played the weapon's sound and lit
+  the muzzle (`CL_ParseMuzzleFlash`). The recordings write a shot as its sound and the port's light, so Quake 2 plays
+  the sound but lights nothing, and a silenced shot is as loud. The recorder would write a client's shots as muzzle
+  flashes; `parseDemo` reads them already, and `test:record` would hold every weapon's flash to its MZ_ number.
+- **A client's steps and landings as entity events**: the game set `s.event` on a client's entity for a footstep, a
+  landing, a fall and a teleport (`EV_FOOTSTEP` to `EV_PLAYER_TELEPORT`), which the client played (`CL_EntityEvent`,
+  `cl_footsteps`). The recordings write them as sounds; the recorder would write them as the entity's event, which
+  `DemoPlayer` plays already.
 
 ## Playing the demo
 
