@@ -1070,7 +1070,10 @@ none once dead), picking among the view weapons the recorder names after the inl
 `#w_bfg.md2`, after `weapon.md2` in the client's list); `DemoPlayer.clientWeapon` draws it when the page has the model,
 which the demo pak never does. A client's own sounds (the game's `player/male/` or `player/female/` by gender) are written
 as Quake's `*` names, which Quake 2's client plays by the sounding entity's `CS_PLAYERSKINS` model (`S_RegisterSexedSound`)
-and `DemoPlayer.sexedSound` the same, the page's audio falling back to the male's. The name is the obituaries'
+and `DemoPlayer.sexedSound` the same, the page's audio falling back to the male's. A client's shot is `svc_muzzleflash`
+(`muzzleOf`: the weapon's sound on CHAN_WEAPON as its MZ_ number, `MZ_SILENCED` for a quiet one), which Quake 2's client
+plays and lights; its footsteps, landings and teleports, and an item's respawn, are the entity's event in the frame they
+fall in (`eventOf`, `EV_FOOTSTEP` ... `EV_PLAYER_TELEPORT`), a sound only where the frame leaves the entity out. The name is the obituaries'
 (`client_obituary`) and the score board's (`Q2_TIC`'s `netname`, "player N" without one); the hand turns the
 muzzle (`muzzle`, `P_ProjectSource`: the right distance negated for a left-hander, zero for a centre-hander)
 and the gun drawn (`drawAlias`'s `mirror` for hand 1, as ref_soft negated `aliasxscale` for `RF_WEAPONMODEL`;

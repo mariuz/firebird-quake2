@@ -2033,15 +2033,34 @@ This ends the fifty-third list.
 
 The fifty-fourth list: a client's shots and steps as Quake 2 sent them. In the order they are to be taken.
 
-- **A client's shots as muzzle flashes**: Quake 2's game announced a client's shot with `svc_muzzleflash` (the entity
-  and `MZ_BLASTER`, `MZ_SHOTGUN`, ..., `MZ_SILENCED` added), from which the client played the weapon's sound and lit
-  the muzzle (`CL_ParseMuzzleFlash`). The recordings write a shot as its sound and the port's light, so Quake 2 plays
-  the sound but lights nothing, and a silenced shot is as loud. The recorder would write a client's shots as muzzle
-  flashes; `parseDemo` reads them already, and `test:record` would hold every weapon's flash to its MZ_ number.
-- **A client's steps and landings as entity events**: the game set `s.event` on a client's entity for a footstep, a
-  landing, a fall and a teleport (`EV_FOOTSTEP` to `EV_PLAYER_TELEPORT`), which the client played (`CL_EntityEvent`,
-  `cl_footsteps`). The recordings write them as sounds; the recorder would write them as the entity's event, which
-  `DemoPlayer` plays already.
+- **A client's shots as muzzle flashes**: done. The recorder writes a client's shot (its weapon's sound on CHAN_WEAPON)
+  as `svc_muzzleflash`, the entity and its MZ_ number (`muzzleOf`: the blaster's, the shotguns', the railgun's, the
+  launchers', the BFG's and the hyperblaster's by their sounds; `machgf1b`-`5b` the machinegun's or, with the chaingun
+  in hand, `MZ_CHAINGUN1`), `MZ_SILENCED` added to a quiet one, so Quake 2's client plays the sound and lights the
+  muzzle itself (`CL_ParseMuzzleFlash`; the port's muzzle light never was a temp entity, so Quake 2 lit nothing
+  before). `DemoPlayer` plays a machinegun's or chaingun's flash as one of the five `machgf` sounds, as the client drew
+  it. `test:record` holds the player's blaster shots to `MZ_BLASTER` on entity 1 with no shot's sound left, and a coop
+  recording to a client's chaingun and another's silenced railgun, played back as their sounds and lights.
+- **A client's steps and landings as entity events**: done. A client's footstep, soft landing (the game's
+  `player/fall1.wav`: Quake's `EV_FALLSHORT`, which plays `land1.wav`), hard landing (`player/fall2.wav`: `EV_FALL`,
+  `*fall2.wav`) and teleport (`EV_PLAYER_TELEPORT`, its splash the event's and no temp entity), and any entity's item
+  respawn (`EV_ITEM_RESPAWN`), are the entity's `s.event` in the frame they fall in (`eventOf`; one an entity a frame,
+  the last, as the server's); an entity the frame leaves out keeps its sound. `parseDemo` no longer carries an event
+  over to a frame that left its entity out (`CL_ParseDelta` clears it: it played twice), and `DemoPlayer` adds a
+  teleport's splash. `test:record` holds the player's footsteps to `EV_FOOTSTEP` on entity 1 and a coop recording to a
+  client's teleport and another's step, once each, a far teleporter's splash, a step on no client and an item out of
+  view kept as they were.
+
+This ends the fifty-fourth list.
+
+The fifty-fifth list: the monsters' shots as Quake 2 sent them. In the order they are to be taken.
+
+- **A monster's shot as svc_muzzleflash2**: Quake 2's game announced a monster's shot with `svc_muzzleflash2`, the
+  entity and its MZ2_ flash number (`MZ2_SOLDIER_BLASTER_1`, `MZ2_INFANTRY_MACHINEGUN_1`, ...), from which the client
+  played the monster's attack sound and lit its muzzle at the flash's offset (`CL_ParseMuzzleFlash2`,
+  `monster_flash_offset`). The recordings write a monster's shot as its sound, so Quake 2 lights nothing. The game
+  here would say which flash a shot is (the monster and the attack frame's flash number), the recorder would write it,
+  and `DemoPlayer` plays it already (`mz2Sound`); `test:record` would hold each demo monster's shots to their numbers.
 
 ## Playing the demo
 
