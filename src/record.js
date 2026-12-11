@@ -30,6 +30,33 @@ export function weapModel(bit) {
   return Number.isInteger(k) && k >= 0 && k < VWEP.length ? k + 1 : 0;
 }
 
+// q_shared.h's MZ_ numbers for a client's weapons, MZ_SILENCED added to a quiet shot
+export const MZ = { BLASTER: 0, MACHINEGUN: 1, SHOTGUN: 2, CHAINGUN1: 3, RAILGUN: 6, ROCKET: 7, GRENADE: 8, BFG: 12, SSHOTGUN: 13, HYPERBLASTER: 14 };
+export const MZ_SILENCED = 128;
+const MZ_OF_SOUND = { 'weapons/blastf1a.wav': MZ.BLASTER, 'weapons/shotgf1b.wav': MZ.SHOTGUN, 'weapons/sshotf1b.wav': MZ.SSHOTGUN, 'weapons/railgf1a.wav': MZ.RAILGUN,
+  'weapons/rocklf1a.wav': MZ.ROCKET, 'weapons/grenlf1a.wav': MZ.GRENADE, 'weapons/bfg__f1y.wav': MZ.BFG, 'weapons/hyprbf1a.wav': MZ.HYPERBLASTER };
+/** The MZ_ number of a client's shot by its sound (the machinegun's and the chaingun's alike: the weapon, a WP_ bit, says which), -1 for none. */
+export function muzzleOf(name, weapon) {
+  if (/^weapons\/machgf[1-5]b\.wav$/.test(name)) return weapon === 16 ? MZ.CHAINGUN1 : MZ.MACHINEGUN;
+  return MZ_OF_SOUND[name] ?? -1;
+}
+// q_shared.h's entity events
+export const EV = { ITEM_RESPAWN: 1, FOOTSTEP: 2, FALLSHORT: 3, FALL: 4, FALLFAR: 5, PLAYER_TELEPORT: 6 };
+/**
+ * The entity event a sound stands for: a client's footstep (player/step1-4.wav), a soft landing (the game's
+ * player/fall1.wav, Quake's EV_FALLSHORT and land1.wav), a hard one (player/fall2.wav, EV_FALL and *fall2.wav) and a
+ * teleport (misc/tele1.wav, EV_PLAYER_TELEPORT); any entity's item respawn (items/respawn1.wav); 0 for none.
+ */
+export function eventOf(name, client) {
+  if (name === 'items/respawn1.wav') return EV.ITEM_RESPAWN;
+  if (!client) return 0;
+  if (/^player\/step[1-4]\.wav$/.test(name)) return EV.FOOTSTEP;
+  if (name === 'player/fall1.wav') return EV.FALLSHORT;
+  if (name === 'player/fall2.wav') return EV.FALL;
+  if (name === 'misc/tele1.wav') return EV.PLAYER_TELEPORT;
+  return 0;
+}
+
 export const PROTOCOL = 34;      // the released Quake 2's (3.20); the 3.14 demo's own are 31
 export const MAX_CLIENTS = 4;    // a coop game's or a deathmatch's most clients here (the session's two to four)
 export const MAX_MSGLEN = 1400;  // a block's most (qcommon.h): the client reads a demo block into a buffer that size
@@ -272,6 +299,7 @@ export class DemoRecorder {
     this.baselines = new Map();         // number → the baseline's state (a delta's `from` for an entity just come)
     this.state = new Map();             // the last frame's entities: number → state
     this.ps = null;                     // the last frame's player state
+    this.pendingEvents = [];            // the entities' events since the last frame: { id, n, ev, s (the sound, if the entity is left out) }
     this.serverframe = -1;              // the last frame's number (a tenth of a second)
     this.lastMsg = null; this.lastCprint = null;
     this.prevAngles = null;             // the last frame's view angles (the gun's lag, SV_CalcGunOffset)
@@ -388,7 +416,7 @@ export class DemoRecorder {
 
   frame(row, f, extra = {}) {
     if (this.finished) return false;
-    this.events(row, f);
+    this.events(row, f, extra);
     if (!this.due(row)) return false;
     const sf = this.serverFrame(row);
     // the entities this frame: the player, the models and sprites, the brush models, the loops' carriers
@@ -464,6 +492,13 @@ export class DemoRecorder {
       s.number = n; s.origin = [l[1], l[2], l[3]]; s.sound = si;
       ents.set(n, { id, s });
     }
+    // the events since the last frame on their entities (one an entity: the last), a sound where the entity is not in it
+    for (const p of this.pendingEvents) {
+      const e = ents.get(p.n);
+      if (e && (e.id === p.id || p.n === this.client)) e.s.event = p.ev;
+      else this.writeSound(p.s, p.n, p.n === this.client || this.clientEnts.has(p.id));
+    }
+    this.pendingEvents = [];
     // the player state
     const ps = this.playerState(row);
     // the frame: svc_frame, the player state, the entities as deltas (SV_WriteFrameToClient, SV_EmitPacketEntities)
@@ -518,22 +553,36 @@ export class DemoRecorder {
   }
 
   /** The tic's sounds, temporary entities and prints as messages before the frame (SV_StartSound, gi.multicast, gi.cprintf). */
-  events(row, f) {
+  events(row, f, extra = {}) {
+    const teleported = [];   // (where a client's teleport event stands: its splash is the event's, not a temp entity)
     for (const s of f.sounds) {
       const n = s[2] != null ? this.number(s[2]) : 0;
-      // (a client's own sounds by its model: the game named them "*pain50_1.wav", which the client resolves by the
-      // sounding entity's CS_PLAYERSKINS model, S_RegisterSexedSound; the game here names them player/male/ or
-      // player/female/ by the gender userinfo, and the actor's, no client's, stay as they are)
-      const sexed = n && (n === this.client || this.clientEnts.has(s[2])) ? /^player\/(?:male|female)\/(.+)$/.exec(s[4]) : null;
-      const si = this.sound(sexed ? `*${sexed[1]}` : s[4]);
-      if (!si) continue;
-      const w = this.room(16);
-      w.byte(SVC.sound).byte(SND.VOLUME | SND.ATTENUATION | SND.POS | SND.ENT).byte(si).byte(Math.round(Math.max(0, Math.min(1, s[5] ?? 1)) * 255)).byte(Math.round(Math.max(0, Math.min(3.98, s[6] ?? 1)) * 64));
-      w.short((n << 3) | ((s[3] ?? 0) & 7)).pos([s[7], s[8], s[9]]);
+      const client = n && (n === this.client || this.clientEnts.has(s[2]));
+      // a client's shot (its weapon's sound on CHAN_WEAPON): svc_muzzleflash, the entity and its MZ_ number (MZ_SILENCED
+      // added for a quiet one), from which the client plays the sound and lights the muzzle (CL_ParseMuzzleFlash)
+      const mz = client && (s[3] ?? 0) === 1 ? muzzleOf(s[4], s[2] === this.playerEnt || n === this.client ? row.WEAPON : extra.weapons?.get(s[2])?.[0]) : -1;
+      if (mz >= 0) {
+        this.room(4).byte(SVC.muzzleflash).short(n).byte(mz | ((s[5] ?? 1) < 0.5 ? MZ_SILENCED : 0));
+        continue;
+      }
+      // a client's footstep, landing, fall and teleport, and an item's respawn: the entity's event this frame
+      // (EV_FOOTSTEP ... EV_PLAYER_TELEPORT, CL_EntityEvent plays them); one whose entity the frame leaves out stays a sound
+      const ev = n ? eventOf(s[4], client) : 0;
+      if (ev) {
+        this.pendingEvents.push({ id: s[2], n, ev, s });
+        if (ev === EV.PLAYER_TELEPORT) teleported.push([s[7], s[8], s[9]]);
+        continue;
+      }
+      this.writeSound(s, n, client);
     }
     for (const e of f.fx) {
       const [, kind, x, y, z, x2, y2, z2, n] = e;
+      if (kind === 5 && teleported.some((p) => Math.abs(p[0] - x) < 2 && Math.abs(p[1] - y) < 2 && Math.abs(p[2] - z) < 32)) continue;
       let te = KIND_TE[kind];
+      // (a client's own sounds by its model: the game named them "*pain50_1.wav", which the client resolves by the
+      // sounding entity's CS_PLAYERSKINS model, S_RegisterSexedSound; the game here names them player/male/ or
+      // player/female/ by the gender userinfo, and the actor's, no client's, stay as they are)
+
       if (te === undefined) continue;   // (the laser beam, the muzzle light and the item respawn are no temp entity of Quake's)
       if (kind === 10 && (n === 0 || n === SPARKS_DEFAULT)) te = TE.SPARKS;
       const w = this.room(18);
@@ -551,6 +600,19 @@ export class DemoRecorder {
     this.lastMsg = row.MSG ?? null;
     if (row.CPRINT && row.CPRINT !== this.lastCprint) this.room(row.CPRINT.length + 3).byte(SVC.centerprint).string(row.CPRINT);
     this.lastCprint = row.CPRINT ?? null;
+  }
+
+  /** svc_sound: `s` a frame's sound row, `n` its entity's number, `client` whether that is a client's. */
+  writeSound(s, n, client) {
+    // (a client's own sounds by its model: the game named them "*pain50_1.wav", which the client resolves by the
+    // sounding entity's CS_PLAYERSKINS model, S_RegisterSexedSound; the game here names them player/male/ or
+    // player/female/ by the gender userinfo, and the actor's, no client's, stay as they are)
+    const sexed = client ? /^player\/(?:male|female)\/(.+)$/.exec(s[4]) : null;
+    const si = this.sound(sexed ? `*${sexed[1]}` : s[4]);
+    if (!si) return;
+    const w = this.room(16);
+    w.byte(SVC.sound).byte(SND.VOLUME | SND.ATTENUATION | SND.POS | SND.ENT).byte(si).byte(Math.round(Math.max(0, Math.min(1, s[5] ?? 1)) * 255)).byte(Math.round(Math.max(0, Math.min(3.98, s[6] ?? 1)) * 64));
+    w.short((n << 3) | ((s[3] ?? 0) & 7)).pos([s[7], s[8], s[9]]);
   }
 
   /** The row's view and stats as the player state (ClientEndServerFrame, G_SetStats, SV_CalcGunOffset, SV_CalcBlend). */

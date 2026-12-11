@@ -230,7 +230,8 @@ export function parseDemo(buffer) {
           const old = deltaframe !== -1 ? demo.frames.find((f) => f.serverframe === deltaframe) : null;
           const ps = parsePlayerstate(r, old?.ps);
           if (r.byte() !== SVC.packetentities) throw new Error(`frame ${serverframe}: no packetentities`);
-          const ents = new Map(old ? [...old.ents].map(([k, v]) => [k, v]) : []);
+          // (an entity the frame leaves out is carried over as it was, but not its event: CL_ParseDelta's with no bits clears it)
+          const ents = new Map(old ? [...old.ents].map(([k, v]) => [k, v.event ? { ...copyState(v), number: k, event: 0 } : v]) : []);
           for (;;) {
             const { bits, number } = entityBits(r);
             if (number === 0) break;
@@ -437,7 +438,9 @@ export class DemoPlayer {
     for (const m of events.flashes) {
       const p = where(m.ent);
       const silenced = !m.monster && (m.weapon & 128) !== 0;
-      const name = m.monster ? mz2Sound(m.flash, random) : MZ_SOUND[m.weapon & 127] ?? null;
+      // (the machinegun's and the chaingun's one of machgf1b to machgf5b, as CL_ParseMuzzleFlash drew it)
+      const w = m.weapon & 127;
+      const name = m.monster ? mz2Sound(m.flash, random) : w === 1 || (w >= 3 && w <= 5) ? `weapons/machgf${1 + Math.floor(random() * 5)}b.wav` : MZ_SOUND[w] ?? null;
       if (name) rows.push([0, 0, m.ent, 1, name, silenced ? 0.2 : 1, 1, p[0], p[1], p[2]]);
       fx.push([0, 15, p[0], p[1], p[2] + 16, 0, 0, 0, (silenced ? 100 : 200) + Math.floor(random() * 32)]);
     }
@@ -451,6 +454,8 @@ export class DemoPlayer {
       const p = e.ent === self ? [view.x, view.y, view.z] : this.soundOrigin(e.state);
       const idle = e.event === 1 || e.event === 6;
       rows.push([0, 0, e.ent, e.event === 2 ? 3 : idle ? 1 : 0, name, 1, idle ? 2 : 1, p[0], p[1], p[2]]);
+      // (EV_PLAYER_TELEPORT's splash, CL_TeleportParticles at the entity: the effect a teleport's is here, kind 5)
+      if (e.event === 6 && e.state?.origin) fx.push([0, 5, e.state.origin[0], e.state.origin[1], e.state.origin[2], 0, 0, 0, 0]);
     }
     return { rows, fx };
   }

@@ -15,7 +15,7 @@ import { Pak, loadColormap } from '../src/pak.js';
 import { createSchema, loadResources, SQL_FILES } from '../src/loader.js';
 import { Session } from '../src/session.js';
 import { parseDemo, DemoPlayer, CS } from '../src/demo.js';
-import { DemoRecorder, VWEP, weapModel, Writer, writeDeltaEntity, md4hex, blockChecksum, dirToByte, PROTOCOL, MAX_MSGLEN, STATUSBAR } from '../src/record.js';
+import { DemoRecorder, VWEP, weapModel, muzzleOf, eventOf, EV, MZ, MZ_SILENCED, Writer, writeDeltaEntity, md4hex, blockChecksum, dirToByte, PROTOCOL, MAX_MSGLEN, STATUSBAR } from '../src/record.js';
 import { Renderer, lightPoint, entityFrame } from '../src/renderer.js';
 import { Link, Loopback, HostLink, GuestLink } from '../src/net.js';
 import { ITEMS } from '../src/gamedata.js';
@@ -139,7 +139,7 @@ check(ITEMS.every((it, i) => !it || demo.configstrings[CS.ITEMS + i] === it[0]),
 const namedModels = demo.models.filter((m) => m && m[0] !== '*' && m !== demo.map);
 check(namedModels.length > 5 && namedModels.every((m) => pak.has(m) || VWEP.includes(m.slice(1, -4))) && namedModels.includes('models/weapons/v_blast/tris.md2'), `the ${namedModels.length} models named are in the pak (the view weapons' "#" names aside), the blaster in hand among them`);
 const namedSounds = demo.sounds.filter(Boolean);
-check(namedSounds.length > 3 && namedSounds.every((s) => pak.has(`sound/${s}`)) && namedSounds.includes('weapons/blastf1a.wav'), `so are the ${namedSounds.length} sounds, the blaster's shot among them`);
+check(namedSounds.length > 3 && namedSounds.every((s) => pak.has(`sound/${s}`)), `so are the ${namedSounds.length} sounds`);
 check(demo.images.filter(Boolean).includes('i_health'), `and the images (${demo.images.filter(Boolean).join(', ')})`);
 check(demo.frames.every((f, i) => i === 0 || f.serverframe === demo.frames[i - 1].serverframe + 1) && demo.frames.every((f, i) => f.deltaframe === (i ? demo.frames[i - 1].serverframe : -1)),
   'the frames are consecutive, each a delta from the one before, the first from none');
@@ -204,7 +204,12 @@ off = 0; for (;;) { const len = dv.getInt32(off, true); if (len === -1) break; s
 const tail = sizes.slice(-10);
 check(Math.max(...tail) < 600, `the later frames are deltas: the last ten blocks are ${Math.min(...tail)}–${Math.max(...tail)} bytes`);
 // the sounds and the effects: every tic's, the tic between two frames folded into the next
-const allSounds = tics.flatMap(([, f]) => f.sounds), allFx = tics.flatMap(([, f]) => f.fx);
+// (the player's shots are muzzle flashes and its steps and landings its entity's events, below: the sounds are the rest)
+const ownShot = (s, row) => s[2] === playerEnt && s[3] === 1 && muzzleOf(s[4], row.WEAPON) >= 0;
+const ownEvent = (s) => (s[2] === playerEnt && eventOf(s[4], true)) || eventOf(s[4], false);
+const allSounds = tics.flatMap(([row, f]) => f.sounds.filter((s) => !ownShot(s, row) && !ownEvent(s))), allFx = tics.flatMap(([, f]) => f.fx);
+const shots = tics.flatMap(([row, f]) => f.sounds.filter((s) => ownShot(s, row)).map((s) => [s, row]));
+const steps = tics.flatMap(([, f]) => f.sounds.filter((s) => s[2] === playerEnt && eventOf(s[4], true) === EV.FOOTSTEP));
 const gotSounds = demo.frames.flatMap((f) => f.sounds), gotFx = demo.frames.flatMap((f) => f.fx);
 const kinds = (k) => allFx.filter((e) => [13, 15, 17].includes(e[1]) === k);
 check(allSounds.length > 5 && gotSounds.length === allSounds.length && allSounds.every((s, i) => demo.sounds[gotSounds[i].num] === s[4] && near(gotSounds[i].vol, Math.round(s[5] * 255) / 255) && near(gotSounds[i].attn, Math.round(s[6] * 64) / 64)
@@ -212,6 +217,15 @@ check(allSounds.length > 5 && gotSounds.length === allSounds.length && allSounds
   `every sound of the ${tics.length} tics is in the recording in order, with its name, volume, attenuation, channel and position (${allSounds.length})`);
 const ownSounds = allSounds.filter((s) => s[2] === playerEnt);
 check(ownSounds.length > 0 && gotSounds.filter((s) => s.ent === self).length === ownSounds.length, `the player's own sounds name entity 1 (${ownSounds.length})`);
+// the player's shots: svc_muzzleflash on entity 1 with the blaster's MZ_ number, one a shot, in order; no shot's sound
+const flashes = demo.frames.flatMap((f) => f.flashes);
+check(shots.length > 3 && flashes.length === shots.length && flashes.every((m, i) => !m.monster && m.ent === self && m.weapon === (muzzleOf(shots[i][0][4], shots[i][1].WEAPON) | (shots[i][0][5] < 0.5 ? MZ_SILENCED : 0)))
+  && flashes.every((m) => m.weapon === MZ.BLASTER) && !demo.sounds.includes('weapons/blastf1a.wav'),
+  `the player's ${shots.length} shots are muzzle flashes on entity 1 (MZ_BLASTER), not sounds (CL_ParseMuzzleFlash plays and lights them)`);
+// its footsteps: EV_FOOTSTEP on entity 1 in the frame they fall in (one an entity a frame, as the server sent them), none a sound
+const stepFrames = demo.frames.filter((f) => f.ents.get(self)?.event === EV.FOOTSTEP).length;
+check(steps.length > 0 && stepFrames > 0 && stepFrames <= steps.length && !demo.sounds.some((n) => /^player\/step/.test(n)),
+  `the player's ${steps.length} footsteps are EV_FOOTSTEP on entity 1 in ${stepFrames} frames, not sounds`);
 const te = kinds(false);
 const normN = (k, n) => (k === 10 && n === 0 ? (6 << 8) | 0xe0 : n);
 check(te.length > 3 && gotFx.length === te.length && te.every((e, i) => gotFx[i][1] === e[1] && near(gotFx[i][2], e[2], COORD) && near(gotFx[i][3], e[3], COORD) && near(gotFx[i][4], e[4], COORD) && gotFx[i][8] === normN(e[1], e[8])),
@@ -430,13 +444,24 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
     f.ents.push([hostEnt, pm, 0, 1, row.PX + 64, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
     if (i >= 4) f.ents.push([hostEnt + 1, pm, 0, 2, row.PX + 96, row.PY, row.PZ, 0, 180, 0, 0, 0, 'M', 0]);
     // (the clients' own sounds as the game names them by gender, and the actor's, no client's, on the same names)
+    // (the shots, steps and teleports of the clients, and an item respawning: muzzle flashes and entity events below)
+    if (i === 6) {
+      f.sounds.push([9101, 0, hostEnt, 1, 'weapons/machgf3b.wav', 1, 1, row.PX + 64, row.PY, row.PZ]);       // (the second's machinegun)
+      f.sounds.push([9102, 0, hostEnt + 1, 1, 'weapons/railgf1a.wav', 0.2, 1, row.PX + 96, row.PY, row.PZ]);  // (the third's, silenced)
+      f.sounds.push([9103, 0, hostEnt, 0, 'misc/tele1.wav', 1, 1, row.PX + 64, row.PY, row.PZ]);
+      f.fx.push([9104, 5, row.PX + 64, row.PY, row.PZ + 1, 0, 0, 0, 0]);                                    // (its splash: the event's)
+      f.fx.push([9105, 5, row.PX + 640, row.PY, row.PZ, 0, 0, 0, 0]);                                       // (a teleporter's far off: stays)
+      f.sounds.push([9106, 0, hostEnt + 1, 3, 'player/step2.wav', 1, 1, row.PX + 96, row.PY, row.PZ]);
+      f.sounds.push([9107, 0, hostEnt + 77, 3, 'player/step3.wav', 1, 1, row.PX, row.PY, row.PZ]);         // (no client's: a sound)
+      f.sounds.push([9108, 0, hostEnt + 78, 2, 'items/respawn1.wav', 1, 2, row.PX + 300, row.PY, row.PZ]);  // (an item out of view: a sound)
+    }
     if (i === 5) {
       f.sounds.push([9001, 0, playerEnt, 2, 'player/male/jump1.wav', 1, 1, row.PX, row.PY, row.PZ]);
       f.sounds.push([9002, 0, hostEnt, 2, 'player/male/pain50_1.wav', 1, 1, row.PX + 64, row.PY, row.PZ]);
       f.sounds.push([9003, 0, hostEnt + 1, 2, 'player/female/death2.wav', 1, 1, row.PX + 96, row.PY, row.PZ]);
       f.sounds.push([9004, 0, hostEnt + 40, 2, 'player/male/pain100_1.wav', 1, 1, row.PX, row.PY + 64, row.PZ]);
     }
-    rec6.frame(row, f, { weapons: new Map([[hostEnt, [8, false]], [hostEnt + 1, [512, i >= 6]]]) });
+    rec6.frame(row, f, { weapons: new Map([[hostEnt, [i === 6 ? 16 : 8, false]], [hostEnt + 1, [512, i >= 7]]]) });
   }
   const b6 = rec6.finish();
   const d6 = parseDemo(b6);
@@ -450,6 +475,31 @@ check(frame.faces.length > 50 && new Set(r.fb).size > 16 && drawn > 0, `a second
   const st6 = p6.at(d6.frames.at(-1).time);
   check(st6.ents.filter((e) => e[1] === pm).map((e) => e[3]).sort().join() === '1,2' && st6.ents.length === p6.at(d6.frames.at(-1).time).ents.length,
     `played back on the player model's row with their client numbers as skins, no weapon drawn where the page has none (${st6.ents.filter((e) => e[1] === pm).map((e) => `${e[0]}:${e[3]}`)})`);
+  // the shots: the second client's chaingun (its weapon then) MZ_CHAINGUN1 on entity 2, the third's silenced railgun
+  // MZ_RAILGUN | MZ_SILENCED on 3, no sound of them; its teleport EV_PLAYER_TELEPORT on 2 and its splash the event's (the
+  // far teleporter's stays a temp entity); the third's footstep EV_FOOTSTEP on 3; a step on no client's entity and an
+  // item's respawn out of view stay sounds
+  const snd6 = (nm) => d6.configstrings.slice(CS.SOUNDS, CS.SOUNDS + 256).includes(nm);
+  const fl6 = d6.frames.flatMap((f) => f.flashes);
+  const evFrame = d6.frames.find((f) => f.ents.get(2)?.event);
+  const tents = d6.frames.flatMap((f) => f.fx).filter((e) => e[1] === 5);
+  check(fl6.length === 2 && fl6.some((m) => m.ent === 2 && m.weapon === MZ.CHAINGUN1) && fl6.some((m) => m.ent === 3 && m.weapon === (MZ.RAILGUN | MZ_SILENCED))
+    && !snd6('weapons/machgf3b.wav') && !snd6('weapons/railgf1a.wav'),
+    `the clients' shots are muzzle flashes: ${fl6.map((m) => `${m.ent}: ${m.weapon}`).join(', ')}`);
+  check(evFrame?.ents.get(2).event === EV.PLAYER_TELEPORT && evFrame.ents.get(3)?.event === EV.FOOTSTEP && tents.length === 1 && Math.abs(tents[0][2] - (evFrame.ents.get(1).origin[0] + 640)) < 1
+    && snd6('player/step3.wav') && snd6('items/respawn1.wav') && !snd6('misc/tele1.wav') && !snd6('player/step2.wav') && !d6.frames.some((f, i) => i && f !== evFrame && f.ents.get(2)?.event),
+    `the second's teleport and the third's step are their entities' events (${evFrame?.ents.get(2).event}, ${evFrame?.ents.get(3)?.event}), once; the far splash, a step on no client and an item out of view as before`);
+  // played back: the flashes as their sounds (the machinegun's one of five, the silenced quiet) and their lights, the
+  // events as CL_EntityEvent played them (the teleport's sound and splash, the step)
+  const p6e = new DemoPlayer(d6, { modelId: (nm) => demoModelId(res, nm) });
+  const ix = d6.frames.indexOf(evFrame);
+  p6e.at(d6.frames[ix - 1].time);
+  const st6e = p6e.at(evFrame.time);
+  const sr = p6e.soundRows(st6e.events, st6e.frame, st6e.view, () => 0.5);
+  const names = sr.rows.map((r) => r[4]);
+  check(names.includes('weapons/machgf3b.wav') && sr.rows.some((r) => r[4] === 'weapons/railgf1a.wav' && r[5] === 0.2) && names.includes('misc/tele1.wav') && names.some((n) => /^player\/step/.test(n))
+    && sr.fx.filter((e) => e[1] === 15).length === 2 && sr.fx.some((e) => e[1] === 5),
+    `played back: ${names.join(', ')}; ${sr.fx.length} effects (the muzzles' lights, the teleport's splash)`);
   // the weapons: the view weapons named after the inline models in WEAP_'s order, the second client's machinegun
   // (weapmodel 4) in its hand, the third's railgun (10) until it died, then none; Quake 2's client draws the cyborg's
   // w_machinegun.md2; here, a page with players/male/w_machinegun.md2 draws it on the second client's frame and place
